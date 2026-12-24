@@ -1,0 +1,17 @@
+export default {
+  'crmComment.title': 'Comments',
+  'crmComment.addComment': 'Add comment',
+  'crmComment.timeSort': 'Time order',
+  'crmComment.commentPlaceholder': 'Comment, supports ',
+  'crmComment.commentPlaceholderOthers': 'mention',
+  'crmComment.replyPlaceholder': 'Reply {name}',
+  'crmComment.reply': 'Reply',
+  'crmComment.replyTo': 'Reply to',
+  'crmComment.edit': 'Edit',
+  'crmComment.delete': 'Delete',
+  'crmComment.save': 'Save',
+  'crmComment.moreReplies': 'More replies ({count})',
+  'crmComment.collapseReplies': 'Collapse',
+  'crmComment.submit': 'Send',
+  'crmComment.disabledUser': 'Disabled',
+};

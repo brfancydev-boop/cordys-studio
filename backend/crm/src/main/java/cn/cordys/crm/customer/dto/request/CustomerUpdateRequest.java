@@ -1,0 +1,40 @@
+package cn.cordys.crm.customer.dto.request;
+
+import cn.cordys.common.domain.BaseModuleFieldValue;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+import java.util.List;
+
+/**
+ * @author jianxing
+ */
+@Data
+public class CustomerUpdateRequest {
+
+    @NotBlank
+    @Schema(description = "id", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Size(max = 32)
+    private String id;
+
+    @Size(max = 255)
+    @Schema(description = "客户名称")
+    private String name;
+
+    /**
+     * min = 1, 避免传空字符串，置空负责人
+     */
+    @Size(min = 1, max = 32)
+    @Schema(description = "负责人")
+    private String owner;
+
+    @Schema(description = "自定义字段")
+    private List<BaseModuleFieldValue> moduleFields;
+
+    private Boolean agentInvoke = false;
+
+    @Schema(description = "变更说明")
+    private String comment;
+}

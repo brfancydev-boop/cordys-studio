@@ -1,0 +1,30 @@
+package cn.cordys.crm.follow;
+
+import cn.cordys.crm.base.BaseTest;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureMockMvc
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+public class FollowUpRecordControllerTests extends BaseTest {
+
+    protected static final String MODULE_FORM = "module/form";
+    private static final String BASE_PATH = "/follow/record/";
+
+    @Override
+    protected String getBasePath() {
+        return BASE_PATH;
+    }
+
+    @Test
+    @Order(0)
+    void testModuleField() throws Exception {
+        this.requestGetWithOkAndReturn(MODULE_FORM);
+    }
+
+}

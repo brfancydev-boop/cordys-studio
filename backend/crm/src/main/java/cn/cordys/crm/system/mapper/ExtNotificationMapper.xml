@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="cn.cordys.crm.system.mapper.ExtNotificationMapper">
+
+    <sql id="notificationCategory">
+        CASE
+            WHEN sys_notification.form_type = 'APPROVAL' THEN sys_notification.form_type
+            ELSE sys_notification.resource_type
+        END
+    </sql>
+
+    <sql id="mentionNotification">
+        (COALESCE(sys_notification.trigger_type, '') = 'MENTION'
+            OR LOCATE('MENTION', COALESCE(sys_notification.operation, '')) &gt; 0)
+    </sql>
+
+    <sql id="notificationFilters">
+        WHERE sys_notification.receiver = #{request.receiver} and sys_notification.organization_id = #{organizationId}
+        <if test='request.subject != null and request.subject != ""'>
+            AND ( sys_notification.subject LIKE CONCAT('%', #{request.subject},'%') OR sys_notification.content LIKE CONCAT('%', #{request.subject},'%') )
+        </if>
+        <if test='request.keyword != null and request.keyword != ""'>
+            AND ( (sys_notification.subject LIKE  CONCAT('%', #{request.keyword},'%') and sys_notification.type = 'ANNOUNCEMENT_NOTICE') OR (sys_notification.resource_name LIKE  CONCAT('%', #{request.keyword},'%') and sys_notification.type = 'SYSTEM_NOTICE'))
+        </if>
+        <if test='request.type != null and request.type != ""'>
+            AND sys_notification.type = #{request.type}
+        </if>
+        <if test='request.triggerType != null and request.triggerType != ""'>
+          <choose>
+              <when test="request.triggerType == 'MENTION'">
+                  AND <include refid="mentionNotification"/>
+              </when>
+              <when test="request.triggerType == 'COMMENT_MENTIONED'">
+                  AND sys_notification.trigger_type IN ('FOLLOW_UP_RECORD_COMMENT_MENTIONED', 'FOLLOW_UP_PLAN_COMMENT_MENTIONED', 'APPROVAL_COMMENT_MENTIONED')
+              </when>
+              <otherwise>
+                  AND sys_notification.trigger_type = #{request.triggerType}
+              </otherwise>
+          </choose>
+        </if>
+        <if test="request.excludeMentionsAndAnnouncements">
+            AND NOT <include refid="mentionNotification"/>
+            AND COALESCE(sys_notification.type, '') != 'ANNOUNCEMENT_NOTICE'
+            AND COALESCE(sys_notification.resource_type, '') NOT IN ('ANNOUNCEMENT', 'ANNOUNCEMENT_NOTICE')
+        </if>
+        <if test='request.operation != null and request.operation != ""'>
+            AND sys_notification.operation = #{request.operation}
+        </if>
+        <if test='request.createTime != null and request.endTime == null'>
+            AND sys_notification.create_time &gt;= #{request.createTime}
+        </if>
+        <if test='request.createTime != null and request.endTime != null'>
+            AND sys_notification.create_time &gt;= #{request.createTime} AND sys_notification.create_time &lt;= #{request.endTime}
+        </if>
+    </sql>
+
+    <select id="listNotification" parameterType="cn.cordys.crm.system.dto.request.NotificationRequest"
+            resultType="cn.cordys.crm.system.dto.response.NotificationDTO">
+        SELECT * FROM sys_notification
+        <include refid="notificationFilters"/>
+        <if test='request.status != null and request.status != ""'>
+            AND sys_notification.status = #{request.status}
+        </if>
+        <if test='request.resourceType != null and request.resourceType != ""'>
+            AND (<include refid="notificationCategory"/>) = #{request.resourceType}
+        </if>
+        ORDER BY sys_notification.status DESC, sys_notification.create_time DESC
+    </select>
+
+    <select id="listCategories" resultType="cn.cordys.crm.system.dto.response.NotificationCategoryDTO">
+        SELECT counts.category_key AS `key`, custom_form.name AS form_name, counts.unread_count, counts.total_count
+        FROM (
+            SELECT <include refid="notificationCategory"/> AS category_key,
+                COUNT(CASE WHEN sys_notification.status = 'UNREAD' THEN 1 END) AS unread_count,
+                COUNT(*) AS total_count,
+                MAX(sys_notification.create_time) AS latest_time
+            FROM sys_notification
+            <include refid="notificationFilters"/>
+            GROUP BY category_key
+        ) counts
+        LEFT JOIN custom_form ON custom_form.id = counts.category_key AND custom_form.organization_id = #{organizationId}
+        ORDER BY counts.latest_time DESC, counts.category_key
+    </select>
+
+    <delete id="deleteByTime" parameterType="java.lang.Long">
+        DELETE
+        FROM sys_notification
+        WHERE create_time &lt; #{timestamp}
+    </delete>
+
+    <delete id="deleteByResourceId" parameterType="java.lang.String">
+        DELETE
+        FROM sys_notification
+        WHERE resource_id = #{resourceId}
+    </delete>
+    <delete id="deleteByReceivers">
+        DELETE
+        FROM sys_notification
+        WHERE receiver IN
+        <foreach collection="receivers" item="receiver" open="(" separator="," close=")">
+            #{receiver}
+        </foreach>
+        and organization_id = #{organizationId}
+    </delete>
+
+    <update id="updateByReceiver" parameterType="cn.cordys.crm.system.domain.Notification">
+        UPDATE sys_notification SET status = #{request.status} WHERE sys_notification.receiver = #{request.receiver}
+        <if test='request.resourceType != null and request.resourceType != ""'>
+            AND sys_notification.resource_type LIKE #{request.resourceType}
+        </if>
+        <if test='request.subject != null and request.subject != ""'>
+            AND sys_notification.subject LIKE #{request.subject}
+        </if>
+        AND sys_notification.organization_id = #{request.organizationId}
+    </update>
+
+    <!-- 单条已读：必须同时匹配接收人与组织，避免他人冒领或跨组织更新 -->
+    <update id="updateByIdAndReceiver" parameterType="cn.cordys.crm.system.domain.Notification">
+        UPDATE sys_notification SET status = #{request.status}
+        WHERE sys_notification.id = #{request.id}
+        AND sys_notification.receiver = #{request.receiver}
+        AND sys_notification.organization_id = #{request.organizationId}
+    </update>
+
+    <select id="countByReceiver" parameterType="cn.cordys.crm.system.domain.Notification"
+            resultType="java.lang.Integer">
+        SELECT COUNT(*) FROM sys_notification WHERE sys_notification.organization_id = #{request.organizationId}
+        <if test='request.resourceType != null and request.resourceType != ""'>
+            AND sys_notification.resource_type LIKE #{request.resourceType}
+        </if>
+        <if test='request.status != null and request.status != ""'>
+            AND sys_notification.status = #{request.status}
+        </if>
+        AND sys_notification.receiver = #{request.receiver}
+    </select>
+
+    <select id="selectByAnyOne" parameterType="cn.cordys.crm.system.domain.Notification"
+            resultType="cn.cordys.crm.system.dto.response.NotificationDTO">
+        SELECT * FROM sys_notification WHERE sys_notification.organization_id = #{request.organizationId}
+        <if test='request.resourceType != null and request.resourceType != ""'>
+            AND sys_notification.resource_type LIKE #{request.resourceType}
+        </if>
+        <if test='request.subject != null and request.subject != ""'>
+            AND sys_notification.subject LIKE #{request.subject}
+        </if>
+        <if test='request.status != null and request.status != ""'>
+            AND sys_notification.status = #{request.status}
+        </if>
+        <if test='request.receiver != null and request.receiver != ""'>
+            AND sys_notification.receiver = #{request.receiver}
+        </if>
+        <if test='request.resourceId != null and request.resourceId != ""'>
+            AND sys_notification.resource_id = #{request.resourceId}
+        </if>
+    </select>
+    <select id="selectLastList" resultType="cn.cordys.crm.system.dto.response.NotificationDTO">
+        SELECT * FROM sys_notification
+        WHERE sys_notification.receiver = #{userId} and sys_notification.organization_id = #{organizationId}
+        and sys_notification.status='UNREAD'
+        and sys_notification.resource_type in
+        <foreach collection="modules" item="module" open="(" separator="," close=")">
+            #{module}
+        </foreach>
+        order by sys_notification.create_time DESC limit 5
+    </select>
+    <select id="selectLastAnnouncementList" resultType="cn.cordys.crm.system.dto.response.NotificationDTO">
+        SELECT * FROM sys_notification
+        WHERE sys_notification.receiver = #{userId} and sys_notification.organization_id = #{organizationId}
+        and sys_notification.status='UNREAD'
+        <if test="announcement">
+            and sys_notification.resource_type = 'ANNOUNCEMENT_NOTICE'
+        </if>
+        order by sys_notification.create_time DESC
+
+
+    </select>
+
+</mapper>

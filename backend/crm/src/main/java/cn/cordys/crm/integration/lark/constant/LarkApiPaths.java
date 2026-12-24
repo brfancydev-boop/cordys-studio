@@ -1,0 +1,36 @@
+package cn.cordys.crm.integration.lark.constant;
+
+public interface LarkApiPaths {
+
+    String LARK_APP_TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal";
+    String LARK_USER_TOKEN_URL = "https://open.feishu.cn/open-apis/authen/v2/oauth/token";
+    String LARK_USER_INFO_URL = "https://open.feishu.cn/open-apis/authen/v1/user_info";
+
+    String LARK_SUITE_APP_TOKEN_URL = "https://open.larksuite.com/open-apis/auth/v3/app_access_token/internal";
+    String LARK_SUITE_USER_TOKEN_URL = "https://open.larksuite.com/open-apis/authen/v1/oidc/access_token";
+    String LARK_SUITE_USER_INFO_URL = "https://open.larksuite.com/open-apis/authen/v1/user_info";
+
+    /**
+     * 获取子部门列表。
+     * {@code GET} {@value}，其中 {@code {0}} 为部门 ID。
+     */
+    String LARK_CHILDREN_DEPARTMENT_URL = "https://open.feishu.cn/open-apis/contact/v3/departments/{0}/children";
+
+    /**
+     * 获取部门直属用户。
+     * {@code GET} {@value}
+     */
+    String LARK_DEPARTMENT_USERS_URL = "https://open.feishu.cn/open-apis/contact/v3/users/find_by_department";
+
+    /**
+     * 发送消息给用户。
+     * {@code POST} {@value}
+     */
+    String LARK_SEND_MESSAGE_URL = "https://open.feishu.cn/open-apis/im/v1/messages";
+
+    /**
+     * 获取企业信息。
+     * {@code GET} {@value}
+     */
+    String LARK_TENANT_INFO_URL = "https://open.feishu.cn/open-apis/tenant/v2/tenant/query";
+}

@@ -1,0 +1,799 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.cordys.common.mapper.CommonMapper">
+
+    <sql id="moduleFieldCondition">
+        <choose>
+            <when test="condition.multipleValue != null and condition.multipleValue">
+                <include refid="cn.cordys.common.mapper.CommonMapper.arrayValueCondition">
+                    <property name="condition" value="condition"/>
+                    <property name="column" value="${column}"/>
+                </include>
+            </when>
+            <otherwise>
+                <include refid="cn.cordys.common.mapper.CommonMapper.condition">
+                    <property name="condition" value="condition"/>
+                    <property name="column" value="${column}"/>
+                </include>
+            </otherwise>
+        </choose>
+    </sql>
+
+    <sql id="arrayValueCondition">
+        <trim prefix="(" suffix=")">
+            <choose>
+                <!-- JSON_OVERLAPS 处理数组匹配 -->
+                <when test="${condition}.operator == 'CONTAINS'">
+                    <if test="${condition}.type == 'LINK'">
+                        ${column} like CONCAT('%', #{condition.value},'%')
+                    </if>
+                    <if test="${condition}.type != 'LINK'">
+                        JSON_OVERLAPS(${column}, JSON_ARRAY(
+                        <foreach collection="${condition}.value" item="valueItem" separator=",">
+                            #{valueItem}
+                        </foreach>))
+                    </if>
+                </when>
+
+                <when test="${condition}.operator == 'NOT_CONTAINS'">
+                    <if test="${condition}.type == 'LINK'">
+                        ${column} not like CONCAT('%', #{condition.value},'%')
+                        or ${column} is null
+                    </if>
+                    <if test="${condition}.type != 'LINK'">
+                        ${column} is null or ${column} = '[]' or
+                        NOT JSON_OVERLAPS(${column}, JSON_ARRAY(
+                        <foreach collection="${condition}.value" item="valueItem" separator=",">
+                            #{valueItem}
+                        </foreach>))
+                    </if>
+                </when>
+
+                <when test="${condition}.operator == 'IN'">
+                    JSON_OVERLAPS(${column}, JSON_ARRAY(
+                    <foreach collection="${condition}.value" item="tag" separator=",">
+                        #{tag}
+                    </foreach>))
+                </when>
+
+                <when test="${condition}.operator == 'NOT_IN'">
+                    ${column} is null or ${column} = '[]' or
+                    NOT JSON_OVERLAPS(${column}, JSON_ARRAY(
+                    <foreach collection="${condition}.value" item="tag" separator=",">
+                        #{tag}
+                    </foreach>))
+                </when>
+
+                <!-- COUNT_GT 和 COUNT_LT -->
+                <when test="${condition}.operator == 'COUNT_GT'">
+                    JSON_LENGTH(${column}) &gt; #{condition.value}
+                </when>
+
+                <when test="${condition}.operator == 'COUNT_LT'">
+                    <choose>
+                        <when test="${condition}.value == 0">
+                            false
+                        </when>
+                        <otherwise>
+                            (JSON_LENGTH(${column}) &lt; #{condition.value} OR ${column} is null OR ${column} = '[]')
+                        </otherwise>
+                    </choose>
+                </when>
+
+                <!-- EMPTY / NOT_EMPTY -->
+                <when test="${condition}.operator == 'EMPTY'">
+                    (${column} IS NULL OR ${column} = '[]')
+                </when>
+
+                <when test="${condition}.operator == 'NOT_EMPTY'">
+                    (${column} IS NOT NULL AND ${column} != '[]')
+                </when>
+
+                <when test="${condition}.operator == 'EQUALS'">
+                    ${column} = #{condition.value}
+                </when>
+                <when test="${condition}.operator == 'NOT_EQUALS'">
+                    ${column} != #{condition.value}
+                    or ${column} is null
+                </when>
+
+            </choose>
+        </trim>
+    </sql>
+
+    <sql id="condition">
+        <trim prefix="(" suffix=")">
+            <choose>
+                <when test="${condition}.refMainTableName == 'business_title' and ${condition}.name == 'company_number'">
+                    <if test="condition.operator == 'CONTAINS'">
+                        CONCAT('CO.NO.', LPAD(${column}, 8, '0'))
+                        LIKE CONCAT('%', #{condition.value}, '%')
+                    </if>
+                    <if test="condition.operator == 'NOT_CONTAINS'">
+                        CONCAT('CO.NO.', LPAD(${column}, 8, '0'))
+                        NOT LIKE CONCAT('%', #{condition.value}, '%')
+                        or combine_0.company_number is null
+                    </if>
+                    <if test="condition.operator == 'EMPTY'">
+                        ${column} IS NULL OR ${column} = ''
+                    </if>
+                    <if test="condition.operator == 'NOT_EMPTY'">
+                        ${column} IS NOT NULL AND ${column} != ''
+                    </if>
+                    <if test="condition.operator == 'EQUALS'">
+                        CONCAT('CO.NO.', LPAD(${column}, 8, '0')) = #{condition.value}
+                    </if>
+                    <if test="condition.operator == 'NOT_EQUALS'">
+                        CONCAT('CO.NO.', LPAD(${column}, 8, '0')) != #{condition.value}
+                        or ${column} is null
+                    </if>
+                </when>
+                <otherwise>
+                    <choose>
+                        <when test="${condition}.operator == 'CONTAINS'">
+                            <foreach collection="${condition}.value.split(' ')" item="item" separator="and">
+                                ${column} like CONCAT('%', #{item},'%')
+                            </foreach>
+                        </when>
+                        <when test="${condition}.operator == 'NOT_CONTAINS'">
+                            <foreach collection="${condition}.value.split(' ')" item="item" separator="and">
+                                ${column} not like CONCAT('%', #{item},'%')
+                                or ${column} is null
+                            </foreach>
+                        </when>
+                        <when test="${condition}.operator == 'IN'">
+                            <choose>
+                                <when test="${condition}.type != null and ${condition}.type == 'LOCATION'">
+                                    <foreach collection="${condition}.value" item="v" open="(" separator=" OR "
+                                             close=")">
+                                        <if test="v == 'CHN'">
+                                            ${column} REGEXP '^[0-9]{6}(-.*)?$' or ${column} = 'CHN-'
+                                        </if>
+                                        <if test="v != 'CHN'">
+                                            <if test="'${column}' == 'value'">
+                                                `value`
+                                            </if>
+                                            <if test="'${column}' != 'value'">
+                                                ${column}
+                                            </if>
+                                            LIKE CONCAT(#{v}, '%')
+                                        </if>
+                                    </foreach>
+                                </when>
+                                <otherwise>
+                                    <if test="'${column}' == 'value'">
+                                        `value`
+                                    </if>
+                                    <if test="'${column}' != 'value'">
+                                        ${column}
+                                    </if>
+                                    in
+                                    <foreach collection="${condition}.value" item="v" separator="," open="(" close=")">
+                                        #{v}
+                                    </foreach>
+                                </otherwise>
+                            </choose>
+                        </when>
+                        <when test="${condition}.operator == 'NOT_IN'">
+                            <choose>
+                                <when test="${condition}.type != null and ${condition}.type == 'LOCATION'">
+                                    (!(
+                                    <foreach collection="${condition}.value" item="v" open="(" separator=" OR "
+                                             close=")">
+                                        <if test="v == 'CHN'">
+                                            ${column} REGEXP '^[0-9]{6}(-.*)?$'
+                                        </if>
+                                        <if test="v != 'CHN'">
+                                            <if test="'${column}' == 'value'">
+                                                `value`
+                                            </if>
+                                            <if test="'${column}' != 'value'">
+                                                ${column}
+                                            </if>
+                                            LIKE CONCAT(#{v}, '%')
+                                        </if>
+                                    </foreach>
+                                    )
+                                    <foreach collection="${condition}.value" item="v">
+                                        <if test="v == 'CHN'">
+                                            AND ${column} != 'CHN-'
+                                        </if>
+                                    </foreach>
+                                    )
+                                    or ${column} is null
+                                </when>
+                                <otherwise>
+                                    !(
+                                    <if test="'${column}' == 'value'">
+                                        `value`
+                                    </if>
+                                    <if test="'${column}' != 'value'">
+                                        ${column}
+                                    </if>
+                                    in
+                                    <foreach collection="${condition}.value" item="v" separator="," open="(" close=")">
+                                        #{v}
+                                    </foreach>
+                                    )
+                                    or ${column} is null
+                                </otherwise>
+                            </choose>
+                        </when>
+                        <when test="${condition}.operator == 'BETWEEN' || ${condition}.operator == 'DYNAMICS'">
+                            ${column} between #{condition.value[0]} and #{condition.value[1]}
+                        </when>
+                        <when test="${condition}.operator == 'GT'">
+                            ${column} is not null and ${column} &gt; #{condition.value}
+                        </when>
+                        <when test="${condition}.operator == 'LT'">
+                            ${column} is not null and ${column} &lt; #{condition.value}
+                        </when>
+                        <when test="${condition}.operator == 'GE'">
+                            ${column} is not null and ${column} &gt;= #{condition.value}
+                        </when>
+                        <when test="${condition}.operator == 'LE'">
+                            ${column} is not null and ${column} &lt;= #{condition.value}
+                        </when>
+                        <when test="${condition}.operator == 'EMPTY'">
+                            ${column} is null or ${column} = ''
+                        </when>
+                        <when test="${condition}.operator == 'NOT_EMPTY'">
+                            ${column} is not null and ${column} != ''
+                        </when>
+                        <when test="${condition}.operator == 'EQUALS'">
+                            ${column} = #{condition.value}
+                        </when>
+                        <when test="${condition}.operator == 'NOT_EQUALS'">
+                            ${column} != #{condition.value}
+                            or ${column} is null
+                        </when>
+                    </choose>
+                </otherwise>
+            </choose>
+
+
+        </trim>
+    </sql>
+
+
+
+    <sql id="dataSourceCondition">
+        <trim prefix="(" suffix=")">
+            <choose>
+                <when test="${condition}.operator == 'IN'">
+                    ${column} in (
+                    <foreach collection="${condition}.value" item="valueItem" separator=",">
+                        #{valueItem}
+                    </foreach>)
+                </when>
+
+                <when test="${condition}.operator == 'NOT_IN'">
+                    ${column} NOT IN (
+                    <foreach collection="${condition}.value" item="valueItem" separator=",">
+                        #{valueItem}
+                    </foreach>)
+                    OR ${column} IS NULL
+                </when>
+
+                <when test="${condition}.operator == 'EQUALS'">
+                    ${column} = #{condition.value}
+                </when>
+
+                <!-- EMPTY / NOT_EMPTY -->
+                <when test="${condition}.operator == 'EMPTY'">
+                    (${column} IS NULL OR ${column} = '')
+                </when>
+
+                <when test="${condition}.operator == 'NOT_EMPTY'">
+                    (${column} IS NOT NULL AND ${column} != '')
+                </when>
+
+            </choose>
+        </trim>
+    </sql>
+
+    <sql id="searchMode">
+        <choose>
+            <when test="${searchMode} == 'AND'">
+                AND
+            </when>
+            <when test="${searchMode} == 'OR'">
+                OR
+            </when>
+        </choose>
+    </sql>
+
+    <sql id="filterInWrapper">
+        <foreach collection="values" item="value" separator="," open="(" close=")">
+            #{value}
+        </foreach>
+    </sql>
+
+    <sql id="filterMultipleWrapper">
+        JSON_OVERLAPS(${column},
+        <choose>
+            <when test="values != null and values.size() > 1">
+                JSON_ARRAY(
+                <foreach collection="values" item="value" separator=",">
+                    CAST(#{value} AS SIGNED)
+                </foreach>)
+            </when>
+            <otherwise>
+                JSON_ARRAY(CAST(#{values[0]} AS SIGNED))
+            </otherwise>
+        </choose>)
+    </sql>
+
+    <sql id="sort">
+        <choose>
+            <when test="${sort} != null and ${sort}.valid()">
+                <bind name="sortName" value="${sort}.name"/>
+                <bind name="sortType" value="${sort}.type"/>
+                order by
+                <choose>
+                    <when test="'${prefix}' != null and '${prefix}' != ''">
+                        ${prefix}.${sortName} ${sortType}
+                    </when>
+                    <otherwise>
+                        ${sortName} ${sortType}
+                    </otherwise>
+                </choose>
+            </when>
+            <otherwise>
+                <if test="'${defaultSort}' != null and '${defaultSort}' != ''">
+                    order by
+                    <choose>
+                        <when test="'${prefix}' != null and '${prefix}' != ''">
+                            ${prefix}.${defaultSort}
+                        </when>
+                        <otherwise>
+                            ${defaultSort}
+                        </otherwise>
+                    </choose>
+                </if>
+            </otherwise>
+        </choose>
+    </sql>
+    <select id="checkAddExist" resultType="java.lang.Boolean">
+        select count(1)
+        from `${tableName}`
+        where `${fieldName}` COLLATE utf8mb4_bin = #{fieldValue} and organization_id = #{orgId}
+        limit 1
+    </select>
+    <select id="checkUpdateExist" resultType="java.lang.Boolean">
+        select count(1)
+        from `${tableName}`
+        where `${fieldName}`  COLLATE utf8mb4_bin = #{fieldValue} and organization_id = #{orgId} and id not in
+        <foreach collection="excludeIds" item="id" separator="," open="(" close=")">
+            #{id}
+        </foreach>
+        limit 1
+    </select>
+
+    <select id="getCheckValList" resultType="cn.cordys.common.domain.BaseResourceSubField">
+        select `${fieldName}` as fieldValue, id as resourceId
+        from `${tableName}` t
+        where organization_id = #{orgId}
+    </select>
+
+    <!-- 空字符串表示已命中但没有可展示的名称，未命中时由 MyBatis 返回 null。 -->
+    <sql id="repeatResourceName">
+        <choose>
+            <when test="dataTable == 'follow_up_record' or dataTable == 'follow_up_plan'">''</when>
+            <otherwise>coalesce(d.name, '')</otherwise>
+        </choose>
+    </sql>
+
+    <select id="checkFieldRepeatName" resultType="java.lang.String">
+        select <include refid="repeatResourceName"/>
+        from `${fieldTable}` f join `${dataTable}` d on f.resource_id = d.id
+        where f.field_id = #{fieldId} and f.field_value = #{fieldValue} and d.organization_id = #{orgId}
+        limit 1
+    </select>
+
+    <select id="getCheckFieldValList" resultType="cn.cordys.common.domain.BaseResourceSubField">
+        select f.field_value, f.resource_id from `${fieldTable}` f join `${dataTable}` d on f.resource_id = d.id
+        where f.field_id = #{fieldId} and d.organization_id = #{orgId}
+    </select>
+
+    <select id="checkInternalRepeatName" resultType="java.lang.String">
+        select <include refid="repeatResourceName"/> from `${dataTable}` d
+        where d.`${businessName}` COLLATE utf8mb4_bin = #{value} and d.organization_id = #{orgId}
+        limit 1
+    </select>
+
+    <sql id="chartSelect">
+        <if test="request.categoryAxisParam.businessField">
+            <if test="request.categoryAxisParam.blob">
+                categoryAxis_multiple.id
+            </if>
+            <if test="!request.categoryAxisParam.blob">
+                <if test="request.categoryAxisParam.businessFieldName == 'department_id'">
+                    categoryAxis.department_id
+                </if>
+                <if test="request.categoryAxisParam.businessFieldName != 'department_id'">
+                    ${mainTable}.${request.categoryAxisParam.businessFieldName}
+                </if>
+            </if>
+        </if>
+        <if test="!request.categoryAxisParam.businessField">
+            <if test="request.categoryAxisParam.blob">
+                categoryAxis_multiple.id
+            </if>
+            <if test="!request.categoryAxisParam.blob">
+                categoryAxis.field_value
+            </if>
+        </if>
+        as categoryAxis,
+
+        <if test="request.subCategoryAxisParam != null">
+            <if test="request.subCategoryAxisParam.businessField">
+                <if test="request.subCategoryAxisParam.blob">
+                    subCategoryAxis_multiple.id
+                </if>
+                <if test="!request.subCategoryAxisParam.blob">
+                    <if test="request.subCategoryAxisParam.businessFieldName == 'department_id'">
+                        subCategoryAxis.department_id
+                    </if>
+                    <if test="request.subCategoryAxisParam.businessFieldName != 'department_id'">
+                        ${mainTable}.${request.subCategoryAxisParam.businessFieldName}
+                    </if>
+                </if>
+            </if>
+            <if test="!request.subCategoryAxisParam.businessField">
+                <if test="request.subCategoryAxisParam.blob">
+                    subCategoryAxis_multiple.id
+                </if>
+                <if test="!request.subCategoryAxisParam.blob">
+                    subCategoryAxis.field_value
+                </if>
+            </if>
+            as subCategoryAxis,
+        </if>
+
+        ${request.valueAxisParam.aggregateMethod}(
+            <if test="request.valueAxisParam.aggregateMethod == 'COUNT'">
+             1
+            </if>
+            <if test="request.valueAxisParam.aggregateMethod != 'COUNT'">
+                <if test="request.valueAxisParam.businessField">
+                    ${mainTable}.${request.valueAxisParam.businessFieldName}
+                </if>
+                <if test="!request.valueAxisParam.businessField">
+                    valueAxis.field_value
+                </if>
+            </if>
+        ) as valueAxis
+    </sql>
+
+    <sql id="chartGroupBy">
+        group by
+        <if test="request.categoryAxisParam.businessField">
+            <if test="request.categoryAxisParam.blob">
+                categoryAxis_multiple.id
+            </if>
+            <if test="!request.categoryAxisParam.blob">
+                <if test="request.categoryAxisParam.businessFieldName == 'department_id'">
+                    categoryAxis.department_id
+                </if>
+                <if test="request.categoryAxisParam.businessFieldName != 'department_id'">
+                    ${mainTable}.${request.categoryAxisParam.businessFieldName}
+                </if>
+            </if>
+        </if>
+        <if test="!request.categoryAxisParam.businessField">
+            <if test="request.categoryAxisParam.blob">
+                categoryAxis_multiple.id
+            </if>
+            <if test="!request.categoryAxisParam.blob">
+                categoryAxis.field_value
+            </if>
+        </if>
+        <if test="request.subCategoryAxisParam != null">
+            ,
+            <if test="request.subCategoryAxisParam.businessField">
+                <if test="request.categoryAxisParam.blob">
+                    subCategoryAxis_multiple.id
+                </if>
+                <if test="!request.categoryAxisParam.blob">
+                    <if test="request.subCategoryAxisParam.businessFieldName == 'department_id'">
+                        subCategoryAxis.department_id
+                    </if>
+                    <if test="request.subCategoryAxisParam.businessFieldName != 'department_id'">
+                        ${mainTable}.${request.subCategoryAxisParam.businessFieldName}
+                    </if>
+                </if>
+
+            </if>
+            <if test="!request.subCategoryAxisParam.businessField">
+                <if test="request.categoryAxisParam.blob">
+                    subCategoryAxis_multiple.id
+                </if>
+                <if test="!request.categoryAxisParam.blob">
+                    subCategoryAxis.field_value
+                </if>
+            </if>
+        </if>
+        limit 500
+    </sql>
+
+    <sql id="chartAxisJoin">
+        <if test="${axisParam}.businessField and ${axisParam}.businessFieldName == 'products'">
+            left join JSON_TABLE(
+                ${mainTablePrefix}.products,
+                    '$[*]' COLUMNS (
+                    id VARCHAR(50) PATH '$'
+                )
+            ) AS ${tablePrefix}_multiple on true
+        </if>
+        <if test="!${axisParam}.businessField and ${axisParam}.fieldId != null and ${axisParam}.fieldId != ''">
+            <if test="${axisParam}.blob">
+                left join ${mainTable}_field_blob ${tablePrefix}
+                on ${mainTablePrefix}.id = ${tablePrefix}.resource_id and ${tablePrefix}.field_id = #{${axisParam}.fieldId}
+                left join JSON_TABLE(
+                    ${tablePrefix}.field_value,
+                    '$[*]' COLUMNS (
+                        id VARCHAR(50) PATH '$'
+                    )
+                ) AS ${tablePrefix}_multiple on true
+            </if>
+            <if test="!${axisParam}.blob">
+                left join ${mainTable}_field ${tablePrefix}
+                on ${mainTablePrefix}.id = ${tablePrefix}.resource_id and ${tablePrefix}.field_id = #{${axisParam}.fieldId}
+            </if>
+        </if>
+        <if test="${axisParam}.businessFieldName == 'department_id'">
+            left join sys_organization_user ${tablePrefix}
+            on ${tablePrefix}.user_id = ${mainTablePrefix}.owner
+        </if>
+    </sql>
+
+    <!-- 主列表和汇总复用业务 Mapper 的 listScope。只按记录去重，等额的不同记录都要计入汇总。 -->
+    <sql id="listAggregate">
+        <include refid="cn.cordys.common.mapper.CommonMapper.listAggregateFields">
+            <property name="hasSubTable" value="true"/>
+        </include>
+    </sql>
+
+    <sql id="listAggregateFields">
+        <bind name="source" value="false"/>
+        <bind name="selectedIds" value="null"/>
+        SELECT SUM(amount) AS amount, AVG(amount) AS averageAmount
+        <foreach collection="fields" item="field" index="i">
+            <!-- 统计函数来自枚举，别名由序号和枚举名生成，字段 ID 只参与参数绑定。 -->
+            <foreach collection="field.methods" item="method">
+                , ${method.name()}(v${i}) AS v${i}_${method.name()}
+            </foreach>
+        </foreach>
+        FROM (
+            SELECT DISTINCT ${mainTableAlias}.id,
+            <choose>
+                <when test="'${amountColumn}' != ''">${mainTableAlias}.${amountColumn}</when>
+                <otherwise>NULL</otherwise>
+            </choose> AS amount
+            <foreach collection="fields" item="field" index="i">
+                , <choose>
+                    <when test="field.column != null">
+                        ${mainTableAlias}.${field.column}
+                    </when>
+                    <otherwise>
+                        <!-- 只取主记录的数值，避免空串和非数值被数据库隐式转换为零。 -->
+                        (SELECT CASE WHEN TRIM(f.field_value) REGEXP '^[+-]?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$'
+                                     THEN CAST(f.field_value AS DECIMAL(65, 20)) END
+                         FROM ${valueFieldTable} f
+                         WHERE f.resource_id = ${mainTableAlias}.id AND f.field_id = #{field.fieldId}
+                         <if test="${hasSubTable}">
+                           AND (f.ref_sub_id IS NULL OR f.ref_sub_id = '')
+                           AND (f.row_id IS NULL OR f.row_id = '')
+                         </if>)
+                    </otherwise>
+                </choose> AS v${i}
+            </foreach>
+            <include refid="listScope">
+                <property name="list" value="false"/>
+            </include>
+        ) aggregate_rows
+    </sql>
+
+    <!--
+        统计字段聚合时的取值来源: 业务字段取目标表单主表自己的列, 自定义字段取字段值表(别名 stat)。
+
+        调用方必须传 mainTableAlias: 各表单主表的别名不同(c/ct/ci/o/...), 不能由片段写死。
+        stat 只在「有取值这回事(非 COUNT)且取值走字段值表」时才被引用, 与 statisticRelationJoin
+        的 join 一一对应, 少一个就会拼出「引用了 stat 却没 join」的语句。
+
+        主表列名由 Java 侧从 BusinessModuleField 闭集解析并校过字符集, ${} 拼的是列名不是值。
+    -->
+    <sql id="statisticValue">
+        <choose>
+            <when test="request.statisticBusinessKey != null and request.statisticBusinessKey != ''">
+                ${mainTableAlias}.`${request.statisticBusinessKey}`
+            </when>
+            <otherwise>
+                stat.field_value
+            </otherwise>
+        </choose>
+    </sql>
+
+    <!--
+        参与聚合的「数值」表达式: 把上面那个取值表达式转成 DECIMAL, 转换与取值分成两段。
+
+        必须转成 DECIMAL, 不能靠 `+ 0` 做隐式转换 —— 字段值表里的数值存的是 VARCHAR,
+        `'2222.22' + 0` 会先按 DOUBLE 解释, 三个这样的值加起来得到 5555.549999999999 而不是 5555.55,
+        而金额这类数据一旦带上二进制误差, 落库后就没法再修正了。业务字段虽然本来就是
+        DECIMAL(20,10), 也一并走这里, 两条分支出来的类型才是同一个。
+
+        DECIMAL(32,10) 的取法: 小数位与业务字段的 DECIMAL(20,10) 对齐, 整数位留到 22 位,
+        比业务字段宽一档 —— 超出这个范围的值会被 MySQL 截断到边界(只是警告), 留足余量就不会碰到;
+        小数位再多也只会被四舍五入到第 10 位, 而业务字段本来就只精确到第 10 位。
+    -->
+    <sql id="statisticDecimalValue">
+        cast(<include refid="cn.cordys.common.mapper.CommonMapper.statisticValue">
+            <property name="mainTableAlias" value="${mainTableAlias}"/>
+        </include> as decimal(32, 10))
+    </sql>
+
+    <!--
+        统计口径。COUNT 数的是关联数据条数, 加了 join 会放大行数, 所以必须 distinct;
+        AVG 的空值口径分「跳过空值」与「空值当 0」两种, 后者用 ifnull 把 NULL 补成 0 才进分母。
+
+        取值统一走 statisticDecimalValue: 数值转换与精度问题都在那一段里说明。
+        调用方必须传 mainTableAlias, 并把它透传给 statisticValue(嵌套 include 不继承属性)。
+    -->
+    <sql id="statisticAggregateHead">
+        <choose>
+            <when test="request.statisticType == 'COUNT'">
+                count(distinct ${mainTableAlias}.id)
+            </when>
+            <when test="request.statisticType == 'AVG' and request.avgSkipEmpty">
+                avg(<include refid="cn.cordys.common.mapper.CommonMapper.statisticDecimalValue">
+                    <property name="mainTableAlias" value="${mainTableAlias}"/>
+                </include>)
+            </when>
+            <when test="request.statisticType == 'AVG'">
+                avg(ifnull(<include refid="cn.cordys.common.mapper.CommonMapper.statisticDecimalValue">
+                    <property name="mainTableAlias" value="${mainTableAlias}"/>
+                </include>, 0))
+            </when>
+            <otherwise>
+                sum(<include refid="cn.cordys.common.mapper.CommonMapper.statisticDecimalValue">
+                    <property name="mainTableAlias" value="${mainTableAlias}"/>
+                </include>)
+            </otherwise>
+        </choose>
+    </sql>
+
+    <!--
+        被统计数据的来源: 目标表单里「关联字段指向宿主数据ID」的那些行。
+
+        关联字段与被统计字段各有两种存法, 决定了要不要碰字段值表:
+          (业务关联, 业务取值)     字段值表一次都不碰
+          (业务关联, 自定义取值)   字段值表一次, 只用来取值(stat)
+          (自定义关联, 业务取值)   字段值表一次, 只用来找关联行(rel)
+          (自定义关联, 自定义取值) 字段值表两次
+        业务字段在字段值表里根本没有它的行, 多 join 一次只会 join 出空。
+
+        COUNT 数的是行数, 根本不取值, 所以连取值那一支都不建: count(distinct id) 虽然不会被
+        join 放大, 但白 join 一张大表还是要按行去查一次字段值表索引。
+
+        调用方必须传 mainTableAlias 与 valueFieldTable(即目标表单的字段值表名)。
+    -->
+    <sql id="statisticRelationJoin">
+        <if test="request.relatedBusinessKey == null or request.relatedBusinessKey == ''">
+            inner join ${valueFieldTable} rel
+            on rel.resource_id = ${mainTableAlias}.id
+            and rel.field_id = #{request.relatedFieldId}
+            and rel.field_value = #{request.dataId}
+        </if>
+        <if test="(request.statisticBusinessKey == null or request.statisticBusinessKey == '') and request.statisticType != 'COUNT'">
+            left join ${valueFieldTable} stat
+            on stat.resource_id = ${mainTableAlias}.id and stat.field_id = #{request.statisticFieldId}
+        </if>
+    </sql>
+
+    <!--
+        统计字段「更新范围」的游标分页尾巴。
+
+        只 select 主键, 让这一页尽量走聚簇索引; 用 id > lastId 而不是 offset, 大数据量下每页代价恒定。
+
+        放在 where 与条件谓词之后: order by / limit 必须收在整条语句的最后。
+        调用方必须传 mainTableAlias。
+    -->
+    <sql id="statisticCursorPage">
+        <if test="request.lastId != null and request.lastId != ''">
+            and ${mainTableAlias}.id &gt; #{request.lastId}
+        </if>
+        order by ${mainTableAlias}.id
+        limit #{request.limit}
+    </sql>
+
+    <sql id="refFieldConditionJoin">
+        <if test="!condition.refMainCustomField">
+            <if test="!condition.customField">
+                left join ${condition.refMainTableName} ${fieldTable}
+                on ${mainTableAlias}.${condition.refMainFieldName} = ${fieldTable}.id
+            </if>
+            <if test="condition.customField">
+                left join ${condition.refMainTableName} ${fieldTable}_main
+                on ${mainTableAlias}.${condition.refMainFieldName} = ${fieldTable}_main.id
+                left join
+                <if test="condition.blob">
+                    ${condition.refMainTableName}_field_blob
+                </if>
+                <if test="!condition.blob">
+                    ${condition.refMainTableName}_field
+                </if>
+                ${fieldTable}
+                on ${fieldTable}_main.id = ${fieldTable}.resource_id and ${fieldTable}.field_id = #{condition.name}
+            </if>
+        </if>
+        <if test="condition.refMainCustomField">
+            left join ${mainTable}_field ${fieldTable}_custom
+            on ${mainTableAlias}.id = ${fieldTable}_custom.resource_id and ${fieldTable}_custom.field_id = #{condition.refMainFieldName}
+            <if test="!condition.customField">
+                left join ${condition.refMainTableName} ${fieldTable}
+                on ${fieldTable}_custom.field_value = ${fieldTable}.id
+            </if>
+            <if test="condition.customField">
+                left join ${condition.refMainTableName} ${fieldTable}_main
+                on ${fieldTable}_custom.field_value = ${fieldTable}_main.id
+                left join
+                <if test="condition.blob">
+                    ${condition.refMainTableName}_field_blob
+                </if>
+                <if test="!condition.blob">
+                    ${condition.refMainTableName}_field
+                </if>
+                ${fieldTable}
+                on ${fieldTable}_main.id = ${fieldTable}.resource_id and ${fieldTable}.field_id = #{condition.name}
+            </if>
+        </if>
+    </sql>
+
+
+    <select id="getResourceField" resultType="cn.cordys.common.domain.BaseResourceSubField">
+        select t.*
+        from `${tableName}` t
+        where t.resource_id = #{resourceId} and t.field_id = #{fieldId}
+         <if test="subRowId != null and subRowId != ''">
+          and t.row_id = #{subRowId}
+        </if>
+        <if test="refSubId != null and refSubId != ''">
+            and t.ref_sub_id = #{refSubId}
+        </if>
+        limit 1
+    </select>
+
+    <update id="updateCustomerField">
+        update `${tableName}` t
+        <set>
+            <if test="field.resourceId != null and field.resourceId != ''">
+                t.resource_id = #{field.resourceId},
+            </if>
+            <if test="field.fieldId != null and field.fieldId != ''">
+                t.field_id = #{field.fieldId},
+            </if>
+            <if test="field.fieldValue != null and field.fieldValue != ''">
+                t.field_value = #{field.fieldValue},
+            </if>
+            <if test="field.refSubId != null and field.refSubId != ''">
+                t.ref_sub_id = #{field.refSubId},
+            </if>
+            <if test="field.rowId != null and field.rowId != ''">
+                t.row_id = #{field.rowId},
+            </if>
+            <if test="field.bizId != null and field.bizId != ''">
+                t.biz_id = #{field.bizId},
+            </if>
+        </set>
+        <where>
+            id = #{field.id}
+        </where>
+
+    </update>
+
+
+    <select id="checkIdCount" resultType="java.lang.Integer">
+        select count(id) from `${tableName}` t where t.id = #{id}
+    </select>
+</mapper>

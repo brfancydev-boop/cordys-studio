@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="cn.cordys.crm.approval.mapper.ExtApprovalInstanceMapper">
+    <select id="existsApprovingResource" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1
+            FROM ${sourceTable}
+            WHERE organization_id = #{organizationId}
+              AND approval_status = 'APPROVING'
+            <if test="sourceTable == 'clue' or sourceTable == 'customer'">
+                <choose>
+                    <when test="formKey == 'cluePool' or formKey == 'customerOpenSea'">
+                        AND in_shared_pool IS TRUE
+                        <if test="poolId != null and poolId != ''">
+                            AND pool_id = #{poolId}
+                        </if>
+                    </when>
+                    <otherwise>
+                        AND in_shared_pool IS FALSE
+                    </otherwise>
+                </choose>
+            </if>
+            <if test="sourceTable == 'custom_form_data'">
+                AND custom_form_id = #{formKey}
+            </if>
+        )
+    </select>
+
+    <sql id="approvalInstanceByTaskInOrganization">
+        SELECT ai.*
+        FROM approval_instance ai
+        WHERE ai.id = (SELECT instance_id FROM approval_task WHERE id = #{taskId})
+          AND EXISTS (
+              SELECT 1 FROM approval_flow_version afv
+              WHERE afv.id = ai.flow_version_id AND afv.organization_id = #{organizationId}
+          )
+    </sql>
+
+    <select id="selectByTaskId" resultType="cn.cordys.crm.approval.domain.ApprovalInstance">
+        <include refid="approvalInstanceByTaskInOrganization"/>
+    </select>
+
+    <select id="selectByTaskIdForUpdate" resultType="cn.cordys.crm.approval.domain.ApprovalInstance">
+        <include refid="approvalInstanceByTaskInOrganization"/>
+        FOR UPDATE
+    </select>
+
+    <select id="selectLatestByResourceIdForUpdate" resultType="cn.cordys.crm.approval.domain.ApprovalInstance">
+        SELECT ai.*
+        FROM approval_instance ai
+        WHERE ai.resource_id = #{resourceId}
+          AND ai.type = #{formKey}
+          AND EXISTS (
+              SELECT 1 FROM approval_flow_version afv
+              WHERE afv.id = ai.flow_version_id AND afv.organization_id = #{organizationId}
+          )
+        ORDER BY ai.submit_time DESC, ai.id DESC
+        LIMIT 1
+        FOR UPDATE
+    </select>
+
+    <select id="selectInstancesByResourceId" resultType="cn.cordys.crm.approval.domain.ApprovalInstance">
+        SELECT ai.*
+        FROM approval_instance ai
+        INNER JOIN approval_flow_version afv ON afv.id = ai.flow_version_id
+        WHERE ai.resource_id = #{resourceId}
+          AND afv.organization_id = #{organizationId}
+        ORDER BY ai.submit_time DESC, ai.id DESC
+    </select>
+
+    <select id="selectResourceForUpdate" resultType="cn.cordys.crm.approval.dto.ApprovalResourceState"
+            flushCache="true" useCache="false">
+        SELECT approval_status AS approvalStatus, approved, create_user AS createUser,
+        <choose>
+            <when test="sourceTable == 'opportunity_quotation'">NULL AS owner</when>
+            <otherwise>owner</otherwise>
+        </choose>
+        FROM ${sourceTable}
+        WHERE id = #{id} AND organization_id = #{organizationId}
+        <if test="sourceTable == 'custom_form_data'">
+            AND custom_form_id = #{formKey}
+        </if>
+        FOR UPDATE
+    </select>
+
+    <select id="updateApprovalStatus" resultType="java.lang.String">
+        update ${sourceTable} set approval_status = #{approvalStatus} where id = #{id}
+    </select>
+
+    <select id="setApproved" resultType="java.lang.String">
+        update ${sourceTable} set approved = 1 where id = #{id}
+    </select>
+
+    <select id="selectBusinessName" resultType="java.lang.String">
+        select name from ${sourceTable} where id = #{id}
+    </select>
+
+    <select id="selectApprovalStatusForUpdate" resultType="java.lang.String" flushCache="true" useCache="false">
+        SELECT approval_status FROM ${sourceTable} WHERE id = #{id} FOR UPDATE
+    </select>
+
+
+    <select id="getResourceOwner" resultType="java.lang.String">
+        select owner from ${sourceTable} where id = #{id} and organization_id = #{organizationId}
+    </select>
+
+    <select id="selectResourceOrganizationId" resultType="java.lang.String">
+        SELECT organization_id FROM ${sourceTable} WHERE id = #{id}
+    </select>
+
+    <select id="selectApproved" resultType="java.lang.Boolean">
+        select approved from ${sourceTable} where id = #{id}
+    </select>
+
+    <select id="getNextNodeRound" resultType="java.lang.Integer">
+        SELECT IFNULL(GREATEST(
+              0,
+              COALESCE((SELECT MAX(node_round) FROM approval_task WHERE instance_id = #{instanceId} AND node_id = #{nodeId}), 0),
+              COALESCE((SELECT MAX(node_round) FROM approval_record WHERE instance_id = #{instanceId} AND node_id = #{nodeId}), 0)
+        ), 0) + 1
+    </select>
+
+    <select id="getNodeRound" resultType="java.lang.Integer">
+        SELECT IFNULL(GREATEST(
+            COALESCE((SELECT MAX(node_round) FROM approval_task WHERE instance_id = #{instanceId} AND node_id = #{nodeId}), 0),
+            COALESCE((SELECT MAX(node_round) FROM approval_record WHERE instance_id = #{instanceId} AND node_id = #{nodeId}), 0)
+        ), 0)
+    </select>
+
+    <update id="batchClearNotApprovingTask">
+        update approval_task set node_round = -1 where instance_id = #{instanceId} AND node_id = #{nodeId} and node_round BETWEEN 0 AND #{nodeRound} and status != 'APPROVING'
+    </update>
+
+    <update id="loseApprovingTask">
+        update approval_task set status = 'NONE' where instance_id = #{instanceId} AND node_id = #{nodeId} and node_round = #{nodeRound} and status = 'APPROVING'
+    </update>
+
+    <update id="batchClearApprovingTask">
+        update approval_task set status = 'NONE', node_round = -1 where instance_id = #{instanceId} AND node_id = #{nodeId} and node_round BETWEEN 0 AND #{nodeRound} and status = 'APPROVING'
+    </update>
+
+    <update id="batchClearRecord">
+        update approval_record set node_round = -1 where instance_id = #{instanceId} AND node_id = #{nodeId} and node_round BETWEEN 0 AND #{nodeRound}
+    </update>
+</mapper>

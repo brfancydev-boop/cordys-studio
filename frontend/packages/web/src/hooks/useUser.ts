@@ -1,0 +1,64 @@
+import { useI18n } from '@lib/shared/hooks/useI18n';
+
+import router from '@/router';
+import { NO_RESOURCE_ROUTE_NAME, WHITE_LIST } from '@/router/constants';
+import useUserStore from '@/store/modules/user';
+import { getFirstRouteNameByPermission, routerNameHasPermission } from '@/utils/permission';
+
+import useDiscreteApi from './useDiscreteApi';
+
+export default function useUser() {
+  const { t } = useI18n();
+
+  const logout = async (logoutTo?: string, noRedirect?: boolean, silence = false) => {
+    try {
+      const userStore = useUserStore();
+      const currentRoute = router.currentRoute.value;
+      const destination = {
+        name: logoutTo || 'login',
+        query: noRedirect ? {} : { ...currentRoute.query, redirect: currentRoute.name as string },
+      };
+      await userStore.logout(false, silence ? undefined : destination);
+      if (!silence) {
+        const { message } = useDiscreteApi();
+        message.success(t('message.logoutSuccess'));
+      }
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.log(error);
+    }
+  };
+
+  const isLoginPage = () => {
+    return window.location.hash.indexOf('login') > -1;
+  };
+
+  const isWhiteListPage = () => {
+    const currentRoute = router.currentRoute.value;
+    return WHITE_LIST.some((e) => e.path.includes(currentRoute.path));
+  };
+
+  const goUserHasPermissionPage = () => {
+    const { redirect, ...othersQuery } = router.currentRoute.value.query;
+
+    const currentRouteName = getFirstRouteNameByPermission(router.getRoutes());
+    const redirectHasPermission =
+      redirect &&
+      !redirect.includes(NO_RESOURCE_ROUTE_NAME) &&
+      routerNameHasPermission(redirect as string, router.getRoutes());
+
+    return router.push({
+      name: redirectHasPermission ? (redirect as string) : currentRouteName,
+      query: {
+        ...othersQuery,
+      },
+    });
+  };
+
+  return {
+    logout,
+    isLoginPage,
+    isWhiteListPage,
+    goUserHasPermissionPage,
+  };
+}

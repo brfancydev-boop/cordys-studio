@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="cn.cordys.crm.approval.mapper.ExtApprovalCommentMapper">
+
+    <select id="selectLatestInstance" resultType="cn.cordys.crm.approval.domain.ApprovalInstance">
+        SELECT ai.*
+        FROM approval_instance ai
+        INNER JOIN approval_flow_version afv ON afv.id = ai.flow_version_id
+        WHERE ai.resource_id = #{resourceId}
+          AND afv.organization_id = #{organizationId}
+        ORDER BY ai.submit_time DESC, ai.id DESC
+        LIMIT 1
+    </select>
+
+    <sql id="mentionInstanceJoins">
+        FROM approval_comment_mention m
+        INNER JOIN approval_comment c ON c.id = m.comment_id
+        INNER JOIN approval_instance ai ON ai.id = (
+            SELECT latest.id
+            FROM approval_instance latest
+            INNER JOIN approval_flow_version latest_version ON latest_version.id = latest.flow_version_id
+            WHERE latest.resource_id = c.resource_id
+              AND latest_version.organization_id = c.organization_id
+            ORDER BY latest.submit_time DESC, latest.id DESC
+            LIMIT 1
+        )
+        INNER JOIN approval_flow_version afv ON afv.id = ai.flow_version_id
+    </sql>
+
+    <select id="selectMentionTodos" resultType="cn.cordys.crm.approval.dto.response.ApprovalTodoItemResponse">
+        SELECT ai.resource_id AS resourceId,
+               COALESCE(ai.resource_name, '资源不存在') AS resourceName,
+               UPPER(ai.type) AS resourceType,
+               u.name AS applicant,
+               ai.submit_time AS submitTime,
+               ai.execute_time,
+               ai.approval_status AS dataResult,
+               ai.id AS approvalInstanceId,
+               afv.flow_id AS approvalFlowId,
+               afv.id AS approvalFlowVersionId,
+               m.id AS commentMentionId,
+               c.id AS commentId,
+               m.create_time AS mentionTime
+        <include refid="mentionInstanceJoins"/>
+        LEFT JOIN sys_user u ON u.id = ai.submitter_id
+        WHERE m.user_id = #{userId}
+          AND c.organization_id = #{organizationId}
+          AND afv.organization_id = #{organizationId}
+        <if test="resourceType != null and resourceType != ''">
+            AND ai.type = #{resourceType}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND ai.resource_name LIKE CONCAT('%', #{keyword}, '%')
+        </if>
+        ORDER BY m.create_time DESC, m.id DESC
+    </select>
+
+    <select id="selectMentionInstance" resultType="cn.cordys.crm.approval.domain.ApprovalInstance">
+        SELECT ai.*
+        <include refid="mentionInstanceJoins"/>
+        WHERE m.id = #{mentionId}
+          AND m.user_id = #{userId}
+          AND c.organization_id = #{organizationId}
+          AND afv.organization_id = #{organizationId}
+    </select>
+
+    <select id="selectCommentForUpdate" resultType="cn.cordys.crm.approval.domain.ApprovalComment">
+        SELECT c.*
+        FROM approval_comment c
+        WHERE c.id = #{id}
+          AND c.organization_id = #{organizationId}
+        FOR UPDATE
+    </select>
+
+    <sql id="commentColumns">
+        c.id,
+        c.resource_id,
+        c.parent_id,
+        c.reply_to_user_id,
+        ru.name AS reply_to_user_name,
+        c.content,
+        c.create_user,
+        u.name AS create_user_name,
+        ue.avatar AS create_user_avatar,
+        c.create_time,
+        c.update_time,
+        (SELECT COUNT(1)
+         FROM approval_comment reply
+         WHERE reply.parent_id = c.id
+           AND reply.resource_id = c.resource_id
+           AND reply.organization_id = c.organization_id) AS reply_count
+    </sql>
+
+    <sql id="commentUserJoins">
+        LEFT JOIN sys_user u ON u.id = c.create_user
+        LEFT JOIN sys_user_extend ue ON ue.id = c.create_user
+        LEFT JOIN sys_user ru ON ru.id = c.reply_to_user_id
+    </sql>
+
+    <sql id="commentOrderBy">
+        <choose>
+            <when test="asc">ORDER BY c.create_time ASC, c.id ASC</when>
+            <otherwise>ORDER BY c.create_time DESC, c.id DESC</otherwise>
+        </choose>
+    </sql>
+
+    <select id="selectPage" resultType="cn.cordys.crm.approval.dto.response.ApprovalCommentResponse">
+        SELECT
+        <include refid="commentColumns"/>
+        FROM approval_comment c
+        <include refid="commentUserJoins"/>
+        WHERE c.organization_id = #{organizationId}
+          AND c.resource_id = #{resourceId}
+          AND c.parent_id IS NULL
+        <include refid="commentOrderBy"/>
+    </select>
+
+    <select id="selectChildren" resultType="cn.cordys.crm.approval.dto.response.ApprovalCommentResponse">
+        SELECT
+        <include refid="commentColumns"/>
+        FROM approval_comment c
+        <include refid="commentUserJoins"/>
+        WHERE c.organization_id = #{organizationId}
+          AND c.resource_id = #{resourceId}
+          AND c.parent_id IN
+        <foreach collection="parentIds" item="parentId" open="(" separator="," close=")">
+            #{parentId}
+        </foreach>
+        <include refid="commentOrderBy"/>
+    </select>
+
+    <select id="selectDetail" resultType="cn.cordys.crm.approval.dto.response.ApprovalCommentResponse">
+        SELECT
+        <include refid="commentColumns"/>
+        FROM approval_comment c
+        <include refid="commentUserJoins"/>
+        WHERE c.id = #{id}
+          AND c.organization_id = #{organizationId}
+    </select>
+
+    <select id="selectMentionUsers" resultType="cn.cordys.crm.approval.dto.response.ApprovalCommentMentionUserResponse">
+        SELECT m.comment_id,
+               u.id,
+               u.name,
+               ue.avatar,
+               COALESCE(ou.enable, FALSE) AS enable
+        FROM approval_comment_mention m
+        INNER JOIN approval_comment c ON c.id = m.comment_id
+        INNER JOIN sys_user u ON u.id = m.user_id
+        LEFT JOIN sys_user_extend ue ON ue.id = u.id
+        LEFT JOIN sys_organization_user ou
+               ON ou.user_id = u.id
+              AND ou.organization_id = #{organizationId}
+        WHERE c.organization_id = #{organizationId}
+          AND m.comment_id IN
+        <foreach collection="commentIds" item="commentId" open="(" separator="," close=")">
+            #{commentId}
+        </foreach>
+    </select>
+
+    <select id="existsMention" resultType="boolean">
+        SELECT EXISTS(
+            SELECT 1
+            FROM approval_comment_mention m
+            INNER JOIN approval_comment c ON c.id = m.comment_id
+            WHERE c.resource_id = #{resourceId}
+              AND c.organization_id = #{organizationId}
+              AND m.user_id = #{userId}
+        )
+    </select>
+
+    <delete id="deleteMentions">
+        DELETE m
+        FROM approval_comment_mention m
+        INNER JOIN approval_comment c ON c.id = m.comment_id
+        WHERE c.organization_id = #{organizationId}
+          AND m.comment_id IN
+        <foreach collection="commentIds" item="commentId" open="(" separator="," close=")">
+            #{commentId}
+        </foreach>
+    </delete>
+
+    <delete id="deleteComments">
+        DELETE FROM approval_comment
+        WHERE organization_id = #{organizationId}
+          AND resource_id = #{resourceId}
+          AND id IN
+        <foreach collection="commentIds" item="commentId" open="(" separator="," close=")">
+            #{commentId}
+        </foreach>
+    </delete>
+
+    <select id="selectEnabledUserIds" resultType="string">
+        SELECT DISTINCT u.id
+        FROM sys_user u
+        INNER JOIN sys_organization_user ou ON ou.user_id = u.id
+        WHERE ou.organization_id = #{organizationId}
+          AND ou.enable = TRUE
+          AND u.id IN
+        <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+            #{userId}
+        </foreach>
+    </select>
+
+    <select id="existsReplyUser" resultType="boolean">
+        SELECT EXISTS(
+            SELECT 1
+            FROM approval_comment
+            WHERE organization_id = #{organizationId}
+              AND resource_id = #{resourceId}
+              AND (id = #{parentId} OR parent_id = #{parentId})
+              AND create_user = #{userId}
+        )
+    </select>
+
+</mapper>
