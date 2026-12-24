@@ -122,3 +122,30 @@ git -C D:\CordysStudio status --short
 - `pnpm install` 仍有 `Ignored build scripts: @parcel/watcher, core-js, esbuild, vue-demi, vue-echarts` 提示，这是 pnpm 10 的默认策略；esbuild 平台二进制由可选依赖 `@esbuild/win32-x64` 提供，实测 Vite 可正常执行，不阻塞（与原目录结论一致，见第 5 节 #4）。
 - 构建命令带 `-DskipTests -DskipAntRunForJenkins`，W01.4 再单独跑单测与集成测试。
 - 构建耗时主要花在编译与依赖链接，本地 Maven 仓库 `D:/maven/repository`、pnpm store `D:/pnpm-store` 均复用，未重复下载大体积依赖。
+
+## 9. W01.3 隔离环境启动与冒烟记录（2026-12-24）
+
+目标：用**独立数据库 + 独立文件目录**启动原版后端与 Web，完成「登录 → 新建模拟客户 → 查看详情 → 上传并重新打开普通附件」。
+
+| 组件 | 隔离配置（均未与 `cordys-crm` 库混用） |
+| --- | --- |
+| MySQL 库 | 新建 `cordys-studio`（utf8mb4 / utf8mb4_general_ci），Flyway 自动迁移 169 张表并初始化 `admin` 账号 |
+| 后端配置 | `D:/cordys-studio-data/conf/cordys-crm.properties`（数据源指向 `cordys-studio`，Redis 127.0.0.1:6379 无密码，`logging.file.path=D:/cordys-studio-data/logs`） |
+| 数据目录 | `D:/cordys-studio-data/`（`conf/`、`logs/`、`files/`） |
+| 附件目录 | 后端附件根目录在 `DefaultRepositoryDir.DEFAULT_DIR` 写死为 `/opt/cordys/data/files`（Windows 下解析为当前盘 `D:/opt/cordys/data/files`），通过目录联接 `D:/opt/cordys/data/files` → `D:/cordys-studio-data/files` 指向隔离目录 |
+| 启动 | `java -Xmx768m -Dfile.encoding=UTF-8 -jar backend/app/target/app-main.jar --spring.config.additional-location=file:D:/cordys-studio-data/conf/cordys-crm.properties`；Web：`D:/CordysStudio/frontend` 下 `pnpm --filter @cordys/web dev`（代理 `/front` → 127.0.0.1:8081） |
+
+冒烟步骤与结果（均走 Web 代理 `http://127.0.0.1:5173/front`，带 `X-AUTH-TOKEN` / `CSRF-TOKEN` / `Organization-Id` 请求头）：
+
+1. 登录：`admin` + 初始口令（经 RSA 加密提交）返回 `100200`，`defaultPwd=true`；此时业务接口返回 403（强制改密门禁）。
+2. 首次改密：`POST /personal/center/info/reset`（原密码 + 新密码）返回 `100200`；用新口令重新登录 `defaultPwd=false`。（新口令只记录在本机，不入库/不写文档）
+3. 表单配置：原版默认客户表单 12 个字段中**没有**附件字段；用产品自带表单设计接口 `GET /module/form/config/customer` → 追加一个 `ATTACHMENT` 字段（id `536478085701181599`，名称「附件」）→ `POST /module/form/save`，`/account/module/form` 返回 13 个字段且包含该字段。
+4. 上传临时附件：`POST /attachment/upload/temp`（multipart `files`，文件 `w013-sample-attachment.txt`）返回临时 id。
+5. 新建模拟客户：`POST /account/add`，`name=青禾摄影工作室（W01.3 模拟客户）`，`moduleFields=[{fieldId:附件字段, fieldValue:[临时id]}]` 成功（客户 id `536482835935010816`）。
+6. 查看详情：`GET /account/get/{id}` 返回客户名与附件字段值 `["536482827345076225"]`；`POST /account/page` 列表 1 条。
+7. 重新打开附件：`GET /attachment/download/{附件id}` 返回 200，`Content-Disposition` 含原文件名，下载内容 92 字节，与源文件 SHA-256 一致；`GET /attachment/preview/{附件id}` 也返回 200。
+8. 落盘与隔离核对：`sys_attachment` 1 行（`resource_id=536482835935010816`），文件位于 `D:/cordys-studio-data/files/100001/pic/<客户id>/<附件id>/w013-sample-attachment.txt`；`cordys-crm` 旧库中 W01.3 客户数 0、附件表 0 条，确认未混用。
+
+备注：
+- 附件保存在 `files/<组织id>/pic/<资源id>/<附件id>/<文件名>`，临时上传文件同时留在 `files/tmp/<附件id>/`（测试数据，后续 W01.4 重启复查时一并核对）。
+- 接口调用只用于冒烟核对，未改动任何源码。
