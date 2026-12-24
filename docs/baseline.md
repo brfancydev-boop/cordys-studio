@@ -90,8 +90,8 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 后端构建 `backend/app/target/app-main.jar`、启动 8081、Flyway 迁移 | 已通过（2026-12-24） |
-| 前端依赖安装、Vite 启动 5173、`/front` 代理 | 已通过 |
+| 后端构建 `backend/app/target/app-main.jar`、启动 8081、Flyway 迁移 | 已通过（2026-12-24，原目录与 `D:\CordysStudio` 均已构建通过） |
+| 前端依赖安装、Vite 启动 5173、`/front` 代理 | 已通过（原目录启动验证；`D:\CordysStudio` 依赖已安装，见第 8 节） |
 | 登录（admin，经 `/front/login` 返回 100200） | 已通过 |
 | 新建模拟客户、进入客户详情 | 待做（W01.3） |
 | 上传并重新打开普通附件 | 待做（W01.3） |
@@ -106,3 +106,19 @@ git -C D:\CordysStudio log -1
 git -C D:\CordysStudio status --short
 # 逐文件哈希对比（排除构建产物与 IDE 目录，统一换行符后比较）
 ```
+
+## 8. W01.2 构建验证记录（2026-12-24，`D:/CordysStudio` 开发副本）
+
+未修改任何源码，仅用本机工具链在开发副本里重跑一遍；结论：**基线可构建，不需要切换到其他上游版本**。
+
+| 步骤 | 命令 | 结果 |
+| --- | --- | --- |
+| Maven 父工程 | `mvn -B -ntp install -N` | BUILD SUCCESS（6.9 s） |
+| 后端全模块 | `mvn -B -ntp -f backend/pom.xml clean install -DskipTests -DskipAntRunForJenkins` | BUILD SUCCESS，耗时 4 分 19 秒；模块 `backend 31s / framework 53s / crm 2:31 / app 23s`；产出 `backend/app/target/app-main.jar` |
+| 前端依赖 | `pnpm install`（Node v22.23.4 / pnpm 10.26.2，store `D:/pnpm-store`） | exit 0，耗时 6 分 52 秒；`frontend/node_modules` 及 `packages/{web,lib-shared,mobile}/node_modules` 已生成 |
+| 前端工具自检 | `pnpm --filter @cordys/web exec vite --version` | `vite/7.3.8 win32-x64 node-v22.23.4`；`@esbuild/win32-x64` 二进制存在 |
+
+备注：
+- `pnpm install` 仍有 `Ignored build scripts: @parcel/watcher, core-js, esbuild, vue-demi, vue-echarts` 提示，这是 pnpm 10 的默认策略；esbuild 平台二进制由可选依赖 `@esbuild/win32-x64` 提供，实测 Vite 可正常执行，不阻塞（与原目录结论一致，见第 5 节 #4）。
+- 构建命令带 `-DskipTests -DskipAntRunForJenkins`，W01.4 再单独跑单测与集成测试。
+- 构建耗时主要花在编译与依赖链接，本地 Maven 仓库 `D:/maven/repository`、pnpm store `D:/pnpm-store` 均复用，未重复下载大体积依赖。
