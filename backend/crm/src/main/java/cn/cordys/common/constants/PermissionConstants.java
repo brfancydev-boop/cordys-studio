@@ -270,4 +270,12 @@ public class PermissionConstants {
     public static final String FOLLOW_RECORD_IMPORT = "FOLLOW_RECORD:IMPORT";
     public static final String FOLLOW_RECORD_EXPORT = "FOLLOW_RECORD:EXPORT";
     /*------ end: FOLLOW_RECORD ------*/
+
+    /*------ start: DELIVERY ------*/
+    public static final String DELIVERY_READ = "DELIVERY:READ";
+    public static final String DELIVERY_ADD = "DELIVERY:ADD";
+    public static final String DELIVERY_UPDATE = "DELIVERY:UPDATE";
+    public static final String DELIVERY_SUBMIT = "DELIVERY:SUBMIT";
+    public static final String DELIVERY_REVIEW = "DELIVERY:REVIEW";
+    /*------ end: DELIVERY ------*/
 }

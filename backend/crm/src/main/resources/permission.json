@@ -752,5 +752,22 @@
         ]
       }
     ]
+  },
+  {
+    "id": "DELIVERY",
+    "name": "permission.delivery.name",
+    "children": [
+      {
+        "id": "DELIVERY_PROJECT",
+        "name": "permission.delivery_project.name",
+        "permissions": [
+          { "id": "DELIVERY:READ", "name": "permission.delivery.read" },
+          { "id": "DELIVERY:ADD", "name": "permission.delivery.add" },
+          { "id": "DELIVERY:UPDATE", "name": "permission.delivery.update" },
+          { "id": "DELIVERY:SUBMIT", "name": "permission.delivery.submit" },
+          { "id": "DELIVERY:REVIEW", "name": "permission.delivery.review" }
+        ]
+      }
+    ]
   }
 ]

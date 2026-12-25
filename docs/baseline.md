@@ -227,3 +227,47 @@ mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=PageHelperCountSqlParserInteg
 | W02.4 界面草图 | `docs/ui-wireframes.html` | 客户详情「项目交付」标签（成员视角 / 丁空态）、项目详情、提交抽屉、内部验收抽屉、旧页面 409 与结果待确认态、18 步角色走查 |
 
 > 说明：本阶段只做需求与设计，未改动任何业务源码或迁移脚本；W03.1 起按 `docs/requirements.md` 实施。
+
+## 12. W03.1 迁移序号核对、交付基础表与权限标识（2026-12-25）
+
+### 12.1 未占用序号核对
+
+| 项 | 结果 |
+| --- | --- |
+| 迁移目录 | 只有 `backend/crm/src/main/resources/migration`；最新目录 `1.10.2`，最新脚本 `1.10.2/dml/V1.10.2_2_1__data.sql` |
+| 已有样例库 `cordys-studio` | `cordys_crm_version` 最新 `1.10.2.2.1`，无 `1.10.3`、无 `delivery_*` 表 |
+| 原版库 `cordys-crm` | 最新 `1.10.2.2.1`，本阶段未启动/未迁移 |
+| 代码与目录搜索 | 无 `1.10.3` 占用 |
+| 选定结果 | `1.10.3.1`（DDL）+ `1.10.3.2`（权限 DML）；下一可用序号 `1.10.4`（留给 W04.1） |
+
+### 12.2 变更文件
+
+| 文件 | 变更 |
+| --- | --- |
+| `backend/crm/src/main/resources/migration/1.10.3/ddl/V1.10.3_1__delivery_init.sql` | 新增 `delivery_project`、`delivery_member`、`delivery_milestone` 及索引；沿用 `VARCHAR(32)` 主键/组织、`BIGINT` 毫秒时间、`create_time/create_user/update_time/update_user`、`utf8mb4_general_ci`，不建物理外键 |
+| `backend/crm/src/main/resources/migration/1.10.3/dml/V1.10.3_2__delivery_permission.sql` | `org_admin`、`sales_manager`、`sales_staff` 各授予 `DELIVERY:READ/ADD/UPDATE/SUBMIT/REVIEW`（15 行 `sys_role_permission`） |
+| `backend/crm/src/main/resources/permission.json` | 末尾新增 `DELIVERY` → `DELIVERY_PROJECT` 权限组及 5 个权限定义（显式文案键） |
+| `backend/crm/src/main/resources/i18n/cordys-crm_zh_CN.properties` / `cordys-crm_en_US.properties` | 各新增 7 个 `permission.delivery*` 键 |
+| `backend/crm/src/main/java/cn/cordys/common/constants/PermissionConstants.java` | 新增 `DELIVERY_READ/ADD/UPDATE/SUBMIT/REVIEW` 常量 |
+| `docs/data-model.md` | 新增：三张表定义、索引与设计稿差异、权限标识与默认授权、升级验证结果 |
+| `docs/requirements.md` | §6.1 两行同步说明未建冗余 `idx_org_project` |
+
+> 本阶段未改动任何 Java 业务代码（仅权限常量），未建 Controller/Service/前端页面；这些在 W03.2–W03.3 实施。三张表的字段类型与长度（项目名/里程碑标题 `VARCHAR(100)`、标准 `TEXT`、状态/角色 `VARCHAR`）作为 W03.2 DTO 校验与 `docs/data-model.md` 的依据。
+
+### 12.3 构建与两库升级验证
+
+构建：`TEMP=D:/temp TMP=D:/temp mvn -B -ntp -f backend/pom.xml -pl app -am install -DskipTests -DskipAntRunForJenkins`（BUILD SUCCESS，2 分 15 秒，`backend/app/target/app-main.jar` 重新生成）。
+
+| 场景 | 执行 | 结果 |
+| --- | --- | --- |
+| 已有样例库 `cordys-studio` | 以 `D:/cordys-studio-data/conf/cordys-crm.properties` 启动新 jar（8081） | Flyway 日志：`Migrating schema cordys-studio to version "1.10.3.1 - delivery init"` → `"1.10.3.2 - delivery permission"` → `Successfully applied 2 migrations … now at version v1.10.3.2 (0.121s)`；表数 172（原 169 + 3）；三表索引与唯一键齐全；`org_admin/sales_manager/sales_staff` 各 5 条 `DELIVERY:*`；`cordys_crm_version` 最新两条为 `1.10.3.2`、`1.10.3.1` |
+| 样例库原有数据 | 重启后 admin 登录调用接口 | `GET /account/get/536482835935010816` 200 且仍为「青禾摄影工作室（W01.3 模拟客户）」；`GET /attachment/download/536482827345076225` 200、92 字节、SHA-256 前缀 `8204a1f3aedbd701` 与源文件一致；`sys_attachment` 行仍在 |
+| 全新空库 `cordys-studio-empty-w031`（临时库） | 建库 utf8mb4 → 临时配置 `--server.port=8082` 启动新 jar | Flyway `Successfully applied 171 migrations … now at version v1.10.3.2 (8.629s)`；表数 172；3 个内置角色各 5 条 `DELIVERY:*`；端口 8082 正常监听；验证后停止进程、删除临时库与临时配置（日志保留 `D:/cordys-studio-data/logs/backend-empty-w031.log`） |
+| 权限接口 | admin 登录后 `GET /role/permission/setting`、`GET /role/get/org_admin` | 一级组 14 个，新组 `DELIVERY` 名称「项目交付」；5 个权限中文名正确；`org_admin` 下 `DELIVERY` 组及 5 个权限均 `enable=true` |
+| 原版库 `cordys-crm` | 未启动、未迁移 | 保持 `1.10.2.2.1`、169 张表，无 `delivery_*` |
+
+### 12.4 当前运行状态
+
+- 隔离环境后端 8081 使用新 jar 运行在 `cordys-studio`（已升级至 `1.10.3.2`）；前端 5173 本阶段未启动。
+- 已确认默认授权决策：内置三角色均授予 5 个权限位（`sales_staff` 含 `REVIEW`，用于演示中丙以销售角色担任验收人）；真正能否验收仍由项目 `REVIEWER`、禁止自验与状态/锁版本校验把关。
+- 下一步 W03.2：在 `crm/delivery` 实现创建项目、添加成员、添加里程碑、按客户查询项目，并补组织/客户可读校验。
