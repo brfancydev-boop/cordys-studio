@@ -93,10 +93,11 @@
 | 后端构建 `backend/app/target/app-main.jar`、启动 8081、Flyway 迁移 | 已通过（2026-12-24，原目录与 `D:\CordysStudio` 均已构建通过） |
 | 前端依赖安装、Vite 启动 5173、`/front` 代理 | 已通过（原目录启动验证；`D:\CordysStudio` 依赖已安装，见第 8 节） |
 | 登录（admin，经 `/front/login` 返回 100200） | 已通过 |
-| 新建模拟客户、进入客户详情 | 待做（W01.3） |
-| 上传并重新打开普通附件 | 待做（W01.3） |
-| 重启后复查数据与附件 | 待做（W01.4） |
-| 原版纯单测 / 已有集成测试、`docs/baseline.md` 之外的 `docs/` 文档 | 待做（W01.4） |
+| 新建模拟客户、进入客户详情 | 已通过（W01.3） |
+| 上传并重新打开普通附件 | 已通过（W01.3） |
+| 重启后复查数据与附件 | 已通过（W01.4，见第 10 节） |
+| 原版纯单测 / 已有集成测试 | 已通过（W01.4，见第 10 节） |
+| 脱敏配置说明 | 见 `docs/local-setup.md` |
 
 ## 7. 复查命令
 
@@ -149,3 +150,69 @@ git -C D:\CordysStudio status --short
 备注：
 - 附件保存在 `files/<组织id>/pic/<资源id>/<附件id>/<文件名>`，临时上传文件同时留在 `files/tmp/<附件id>/`（测试数据，后续 W01.4 重启复查时一并核对）。
 - 接口调用只用于冒烟核对，未改动任何源码。
+
+## 10. W01.4 重启复查、原版单测/集成测试与脱敏配置说明（2026-12-25）
+
+开发副本：`D:/CordysStudio`（HEAD `17b9cfd` + 本次文档变更）。隔离环境：库 `cordys-studio`、数据目录 `D:/cordys-studio-data/`，配置见 `D:/cordys-studio-data/conf/cordys-crm.properties`（仓库外，不提交）。
+
+### 10.1 重启后端/前端后的持久化复查
+
+停止并重新启动隔离环境后端（8081）与 Web（5173）后，用**新会话重新登录**（新 `X-AUTH-TOKEN`），走 Web 代理 `http://127.0.0.1:5173/front` 复查：
+
+| 复查项 | 结果 |
+| --- | --- |
+| 客户详情 `GET /account/get/536482835935010816` | 200，`code=100200`，名称仍为「青禾摄影工作室（W01.3 模拟客户）」，附件字段值仍为 `["536482827345076225"]` |
+| 客户列表 `POST /account/page` | `total=1`，包含该客户 |
+| 客户表单 `GET /account/module/form` | 13 个字段，仍包含附件字段 `536478085701181599` |
+| 附件下载 `GET /attachment/download/536482827345076225` | 200，92 字节，`Content-Disposition` 为 `attachment; filename*=UTF-8''w013-sample-attachment.txt`，SHA-256 与源文件一致（`8204a1f3…db07d1`） |
+| 附件预览 `GET /attachment/preview/536482827345076225` | 200，92 字节 |
+| 数据库 `cordys-studio` | `customer` 1 行、`sys_attachment` 1 行（`resource_id=536482835935010816`，`name=w013-sample-attachment.txt`，`size=92`） |
+| 磁盘落盘 | `D:/cordys-studio-data/files/100001/pic/536482835935010816/536482827345076225/w013-sample-attachment.txt` 仍在，SHA-256 一致 |
+| 旧库隔离 `cordys-crm` | W01.3 客户数 0、`sys_attachment` 0 行，未被污染 |
+
+结论：**数据在 MySQL、附件文件在 `D:/cordys-studio-data/files/`，重启后均持久化且可正常读取**。复查脚本：`D:/cordys-studio-data/w014_persist.py`（本机脚本，不提交）。
+
+### 10.2 原版纯单测（TEMP 指向 D 盘后全部通过）
+
+先踩到一个环境坑：本机 Maven 本地仓库在 `D:`、临时目录默认在 `C:`，Mockito 5.24 的 Byte Buddy agent 在 `appendToClassLoaderSearch` 时报 `'other' has different root`（表现为 `Could not initialize plugin: interface org.mockito.plugins.MockMaker`，`KMeansTest`、`CsrfFilterTest` 等所有用到 Mockito 的单测都会失败）。这不是源码问题：把 `TEMP`/`TMP` 指到 `D:\temp` 后全部通过（已在 `docs/local-setup.md` 第 7 节记为执行前置条件）。
+
+执行命令（均在 `D:/CordysStudio`，先 `set TEMP=D:\temp` 与 `set TMP=D:\temp`）：
+
+```text
+mvn -B -ntp -f backend/pom.xml test -pl framework,app -Dtest=KMeansTest,LogisticRegressionTest,EasyExcelExporterTest,WebpImageIoTest
+mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=FormulaEngineTest,FormulaResolverTest,CsrfFilterTest,SSRFValidatorTest,NumberResolverTest,ResourcePermissionServiceTest,PageHelperCountSqlParserTest,ClueUniqueSqlRenderTest,AuthenticationSecurityTest,ExcelCompatibilityTest,SerialNumGeneratorTest,MessagePublisherTest
+```
+
+| 模块 | 测试类 | 用例数 | 结果 |
+| --- | --- | --- | --- |
+| framework | KMeansTest / LogisticRegressionTest / EasyExcelExporterTest | 2 / 6 / 2 | 通过 |
+| app | WebpImageIoTest | 1 | 通过 |
+| crm | FormulaEngineTest(20)、FormulaResolverTest(2)、PageHelperCountSqlParserTest(1)、ClueUniqueSqlRenderTest(15)、ResourcePermissionServiceTest(86)、MessagePublisherTest(3)、NumberResolverTest(6)、AuthenticationSecurityTest(22)、CsrfFilterTest(17)、SSRFValidatorTest(17)、SerialNumGeneratorTest(45)、ExcelCompatibilityTest(1) | 235 | 通过 |
+
+合计 **16 个测试类、246 个用例，0 失败 0 错误**（framework+app 11 个，crm 235 个）。说明：`MessagePublisherTest`、`SerialNumGeneratorTest` 输出中的 `ERROR` 日志是测试故意模拟异常场景的日志，不影响断言结果。
+
+### 10.3 已有集成测试（Docker Desktop + Testcontainers）
+
+用例：`cn.cordys.common.handler.PageHelperCountSqlParserIntegrationTest`（`@Tag("integration")`，`@SpringBootTest`，用真实 MySQL 校验分页 count SQL 改写结果）。
+
+```text
+mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=PageHelperCountSqlParserIntegrationTest -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+（同样需要先把 `TEMP`/`TMP` 设为 `D:\temp`。）
+
+结果：`Tests run: 6, Failures: 0, Errors: 0, Skipped: 0`，`BUILD SUCCESS`，总耗时 1 分 46 秒（其中测试类 89 秒：启动 2 个容器 + Flyway 迁移 + Spring 上下文）。测试结束 MySQL/Redis 容器已自动清理，仅遗留一个 Ryuk 清理容器（已手动 `docker rm -f` 移除）。
+
+过程记录（环境层面，非代码问题）：
+
+1. **Docker Desktop 必须由用户在正常会话中手动启动**：本工具会话的沙箱会拒绝 `com.docker.backend.exe` 改写 `C:\Users\李舒豪\.docker\daemon.json` / `config.json`，从会话内启动或执行 `docker desktop restart` 都会弹出 `An unexpected error occurred ... Access is denied`。用户手动启动后引擎正常（Docker 29.8.2，linux 引擎）。
+2. **镜像拉取**：Docker Desktop 经系统代理（Clash 7890）访问配置的镜像源 `docker.1panel.live` 会 403/卡住，大层（mysql `49ec2dab…` 129MB）多次出现 `locked for ...` 或长时间无进度。解决：
+   - `redis:8.10.3-alpine`、`testcontainers/ryuk:0.14.0` 通过 `docker.m.daocloud.io` 拉取后 `docker tag` 回原名；
+   - `mysql:8.0.46` 改为**宿主机直接下载**（`https://docker.m.daocloud.io/v2/library/mysql/blobs/...`，约 6.8MB/s，40 秒下完 11 层共 233.6MB）按 `manifest.json` 组装成 docker-load 包，`docker load -i D:/temp/mysql-8.0.46-dockerload.tar` 导入，镜像显示为 `mysql:8.0.46`（1.09GB）。
+3. 重跑集成测试前需保证 `mysql:8.0.46`、`redis:8.10.3-alpine`、`testcontainers/ryuk:0.14.0` 三个镜像都已存在（Testcontainers 2.0.5 的 Ryuk 默认镜像为 `testcontainers/ryuk:0.14.0`）。
+
+### 10.4 脱敏配置说明
+
+新增 `docs/local-setup.md`，内容包括：配置放仓库外的原则、目录结构、脱敏配置模板（口令用 `<MYSQL_PASSWORD>` 等占位符）、配置键说明表、硬编码路径与目录联接处理、建库与初始化、启动方式、持久化核对命令、单测/集成测试命令、敏感信息清单与注意事项。
+
+敏感信息核对：仓库内未新增任何真实口令、PAT、`admin` 口令或会话 token；`D:/cordys-studio-data/conf/`、`w01*.py`/`w014_persist.py` 等本机文件仍位于仓库外，未纳入版本控制。
