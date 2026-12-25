@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>项目交付 · W02.4 界面草图与角色走查</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --surface: #ffffff;
+    --surface-2: #f9fafb;
+    --border: #e3e6ea;
+    --border-strong: #cfd4da;
+    --text: #1f2329;
+    --text-2: #5a6472;
+    --text-3: #8a94a3;
+    --primary: #2563eb;
+    --primary-soft: #eff4ff;
+    --green: #15803d;
+    --green-soft: #ecfdf3;
+    --amber: #b45309;
+    --amber-soft: #fff7ed;
+    --red: #b91c1c;
+    --red-soft: #fef2f2;
+    --gray-soft: #f1f3f5;
+    --radius: 10px;
+    --shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1240px; margin: 0 auto; padding: 28px 24px 64px; }
+  .page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+  .page-head h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; letter-spacing: 0.2px; }
+  .page-head p { margin: 0; color: var(--text-2); max-width: 760px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); white-space: nowrap; }
+  .chip.blue { background: var(--primary-soft); border-color: #cfe0ff; color: var(--primary); }
+  .chip.green { background: var(--green-soft); border-color: #c8eed6; color: var(--green); }
+  .chip.amber { background: var(--amber-soft); border-color: #fde3c3; color: var(--amber); }
+  .chip.red { background: var(--red-soft); border-color: #fbd5d5; color: var(--red); }
+  .chip.gray { background: var(--gray-soft); color: var(--text-2); }
+  .role-legend { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 26px; }
+  .role-card { flex: 1 1 220px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+  .role-card b { display: block; font-size: 13px; margin-bottom: 2px; }
+  .role-card span { color: var(--text-2); font-size: 12px; }
+  .section-title { display: flex; align-items: baseline; gap: 10px; margin: 34px 0 10px; }
+  .section-title h2 { margin: 0; font-size: 16px; font-weight: 650; }
+  .section-title em { font-style: normal; color: var(--text-3); font-size: 12px; }
+  .caption { color: var(--text-2); font-size: 12px; margin: 0 0 12px; }
+  .grid-2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  .stack { display: grid; gap: 18px; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .panel-head strong { font-size: 13px; }
+  .panel-head small { color: var(--text-3); }
+  .panel-body { padding: 14px; }
+  .drawer { border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; background: #fff; }
+  .drawer-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .drawer-title { display: flex; flex-direction: column; gap: 4px; }
+  .drawer-title b { font-size: 15px; font-weight: 650; }
+  .drawer-title small { color: var(--text-2); }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); display: inline-flex; align-items: center; justify-content: center; font-weight: 650; flex: none; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .tab { position: relative; padding: 9px 10px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .tab.active { color: var(--primary); font-weight: 600; }
+  .tab.active::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--primary); border-radius: 2px; }
+  .tab .dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--primary); margin-right: 4px; vertical-align: 2px; }
+  .content { padding: 14px 16px 16px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .toolbar .left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--border-strong); background: #fff; color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.danger { border-color: #f3c4c4; color: var(--red); background: #fff; }
+  .btn.success { background: var(--green); border-color: var(--green); color: #fff; }
+  .btn.disabled { opacity: 0.45; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 12px; color: var(--text-2); font-weight: 550; background: var(--surface-2); white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  td .sub { display: block; color: var(--text-3); font-size: 12px; margin-top: 2px; }
+  .project-name { font-weight: 600; color: var(--text); }
+  .link { color: var(--primary); cursor: pointer; }
+  .empty { border: 1px dashed var(--border-strong); border-radius: 9px; padding: 26px 16px; text-align: center; color: var(--text-2); background: var(--surface-2); }
+  .empty b { display: block; color: var(--text); margin-bottom: 4px; font-weight: 600; }
+  .callout { border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); padding: 10px 12px; color: var(--text-2); font-size: 12px; }
+  .callout b { color: var(--text); }
+  .callout.warn { background: var(--amber-soft); border-color: #fde3c3; color: #7c3e08; }
+  .callout.error { background: var(--red-soft); border-color: #fbd5d5; color: #8f1d1d; }
+  .callout.info { background: var(--primary-soft); border-color: #cfe0ff; color: #1d4ed8; }
+  .callout.success { background: var(--green-soft); border-color: #c8eed6; color: #166534; }
+  .callout + .callout { margin-top: 8px; }
+  .progress { display: inline-flex; align-items: center; gap: 6px; }
+  .bar { width: 74px; height: 6px; border-radius: 999px; background: #e9edf2; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--primary); border-radius: 999px; }
+  .bar > i.done { background: var(--green); }
+  .status { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .status.open { background: var(--gray-soft); color: var(--text-2); }
+  .status.review { background: var(--primary-soft); color: var(--primary); }
+  .status.changes { background: var(--amber-soft); color: var(--amber); }
+  .status.accepted { background: var(--green-soft); color: var(--green); }
+  .status.archived { background: #eef0f3; color: #4b5563; }
+  .member-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .member { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; background: #fff; font-size: 12px; }
+  .member .who { font-weight: 600; }
+  .member .tag { color: var(--text-3); }
+  .member .tag.owner { color: var(--primary); }
+  .member .tag.deliver { color: var(--amber); }
+  .member .tag.review { color: var(--green); }
+  .block { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; margin-bottom: 10px; }
+  .block:last-child { margin-bottom: 0; }
+  .block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+  .block-head b { font-size: 12.5px; }
+  .block-body { padding: 10px 12px; }
+  .kv { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 5px 10px; font-size: 12px; }
+  .kv dt { color: var(--text-3); margin: 0; }
+  .kv dd { margin: 0; color: var(--text); word-break: break-word; }
+  .file { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; background: #fff; font-size: 12px; }
+  .file + .file { margin-top: 6px; }
+  .file .name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .file .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file .ops { display: flex; gap: 10px; flex: none; color: var(--primary); }
+  .file .size { color: var(--text-3); flex: none; }
+  .f-icon { width: 22px; height: 22px; border-radius: 5px; background: var(--gray-soft); color: var(--text-2); display: inline-flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 700; flex: none; }
+  .f-icon.pdf { background: #fef2f2; color: #b91c1c; }
+  .f-icon.png { background: #eff6ff; color: #1d4ed8; }
+  .input { border: 1px solid var(--border-strong); border-radius: 7px; background: #fff; padding: 7px 9px; color: var(--text-2); font-size: 12px; }
+  .input.area { min-height: 62px; color: var(--text-3); }
+  .field { margin-bottom: 11px; }
+  .field:last-child { margin-bottom: 0; }
+  .field label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 4px; font-weight: 550; }
+  .field label .req { color: var(--red); margin-left: 2px; }
+  .drawer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--border); background: var(--surface-2); }
+  .annot { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .annot .note { flex: 1 1 180px; border-left: 3px solid var(--primary); background: var(--primary-soft); padding: 8px 10px; border-radius: 0 8px 8px 0; color: #1e3a8a; font-size: 12px; }
+  .annot .note.amber { border-left-color: #d97706; background: var(--amber-soft); color: #7c3e08; }
+  .annot .note.gray { border-left-color: #9ca3af; background: var(--gray-soft); color: var(--text-2); }
+  .annot .note.red { border-left-color: #dc2626; background: var(--red-soft); color: #8f1d1d; }
+  .stale { position: relative; }
+  .stale .drawer-body-dim { opacity: 0.55; }
+  .banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 12px; }
+  .banner.warn { background: var(--amber-soft); border: 1px solid #fde3c3; color: #7c3e08; }
+  .banner.error { background: var(--red-soft); border: 1px solid #fbd5d5; color: #8f1d1d; }
+  .banner.info { background: var(--primary-soft); border: 1px solid #cfe0ff; color: #1d4ed8; }
+  .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+  .timeline li { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 8px; font-size: 12px; }
+  .timeline time { color: var(--text-3); font-family: var(--mono); font-size: 11px; padding-top: 1px; }
+  .timeline b { font-weight: 600; }
+  .timeline .desc { color: var(--text-2); display: block; }
+  .walk { margin-top: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
+  .walk table th, .walk table td { font-size: 12px; }
+  .walk td:first-child { white-space: nowrap; color: var(--text-2); }
+  .foot { margin-top: 34px; color: var(--text-3); font-size: 12px; }
+  .foot a { color: var(--primary); text-decoration: none; }
+  @media (max-width: 980px) {
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+  @media print {
+    body { background: #fff; }
+    .panel, .walk { box-shadow: none; break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="page-head">
+    <div>
+      <h1>项目交付 · W02.4 界面草图与角色走查</h1>
+      <p>青禾摄影工作室为星河社团制作招新海报（内部验收）。按执行手册 W02.4 先画「客户详情标签页」与「提交 / 内部验收抽屉」，逐条对照甲（负责人）、乙（交付成员）、丙（验收人）、丁（非成员）走查。所有数据与文件均为虚构样例。</p>
+      <div class="meta">
+        <span class="chip blue">W02.4 草图</span>
+        <span class="chip">基线 D:/CordysStudio</span>
+        <span class="chip">对应 docs/requirements.md §8</span>
+        <span class="chip">UI 文案最终以中英文 i18n 键为准</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="role-legend">
+    <div class="role-card"><b>甲 · 负责人（OWNER）</b><span>创建者；配成员、建/编辑里程碑、归档；不能提交、不能验收。</span></div>
+    <div class="role-card"><b>乙 · 交付成员（DELIVERER）</b><span>提交与重交版本；查看/下载；不能配置、不能验收。</span></div>
+    <div class="role-card"><b>丙 · 验收人（REVIEWER）</b><span>对当前待审版本通过或退回，退回必填原因，不能验收本人提交的版本。</span></div>
+    <div class="role-card"><b>丁 · 非成员</b><span>能看客户，但项目列表空、总数 0；直接访问项目/历史/附件一律 403。</span></div>
+  </div>
+
+  <!-- 1. 客户详情标签页 -->
+  <div class="section-title">
+    <h2>1. 客户详情抽屉 →「项目交付」标签</h2>
+    <em>复用 CrmTab / CrmTable / useTable；不新增一级菜单</em>
+  </div>
+  <p class="caption">左侧：甲/乙/丙（有 DELIVERY:READ 且客户可读）看到的已加入项目；右侧：丁（可看客户但非成员）看到的空结果。</p>
+  <div class="grid-2">
+    <div class="panel">
+      <div class="panel-head"><strong>视图 A · 成员视角（甲）</strong><small>客户：星河社团</small></div>
+      <div class="panel-body">
+        <div class="drawer">
+          <div class="drawer-top">
+            <div class="drawer-title">
+              <b>星河社团</b>
+              <small>客户编号 C-1001 · 客户负责人：甲 · 数据范围/协作人已对乙、丙可见</small>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="avatar">星</span>
+              <span class="chip">编辑</span>
+              <span class="chip">转移</span>
+              <span class="chip">更多</span>
+            </div>
+          </div>
+          <div class="tabs">
+            <div class="tab active"><span class="dot"></span>客户</div>
+            <div class="tab">联系人信息</div>
+            <div class="tab">跟进记录</div>
+            <div class="tab">商机信息</div>
+            <div class="tab">合同</div>
+            <div class="tab">订单</div>
+            <div class="tab"><span class="dot"></span>项目交付</div>
+            <div class="tab">负责人变更记录</div>
+            <div class="tab">变更记录</div>
+            <div class="tab" style="margin-left:auto;color:var(--text-3);">标签设置 ▾</div>
+          </div>
+          <div class="content">
+            <div class="banner info">
+              <span>项目交付为内部验收模块：客户本人不登录，由项目验收人在系统内对具体版本通过或退回。</span>
+              <span class="chip blue">DELIVERY:READ</span>
+            </div>
+            <div class="toolbar">
+              <div class="left">
+                <span class="chip blue">项目交付</span>
+                <span class="chip">全部（2）</span>
+                <span class="chip">进行中（1）</span>
+                <span class="chip">已归档（1）</span>
+              </div>
+              <div class="left">
+                <span class="input" style="width:150px;color:var(--text-3);">搜索项目名</span>
+                <span class="btn primary">+ 新建项目</span>
+              </div>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>项目名称</th>
+                  <th>负责人</th>
+                  <th>已通过 / 里程碑总数</th>
+                  <th>状态</th>
+                  <th>更新时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <span class="project-name link">星河社团-招新海报</span>
+                    <span class="sub">里程碑 2 个 · 最近版本 V2 待审/通过由历史查看</span>
+                  </td>
+                  <td>甲</td>
+                  <td>
+                    <span class="progress">
+                      <span class="bar"><i style="width:50%"></i></span>
+                      <span>1 / 2</span>
+                    </span>
+                  </td>
+                  <td><span class="status review">进行中</span></td>
+                  <td>2026-12-25 16:40</td>
+                  <td><span class="link">查看详情</span></td>
+                </tr>
+                <tr>
+                  <td>
+                    <span class="project-name link">星河社团-社团礼盒拍摄</span>
+                    <span class="sub">里程碑 1 个 · 全部通过后归档</span>
+                  </td>
+                  <td>甲</td>
+                  <td>
+                    <span class="progress">
+                      <span class="bar"><i class="done" style="width:100%"></i></span>
+                      <span>1 / 1</span>
+                    </span>
+                  </td>
+                  <td><span class="status archived">已归档</span></td>
+                  <td>2026-12-20 11:05</td>
+                  <td><span class="link">查看详情</span></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="annot">
+              <div class="note">项目列表只查询「当前用户是负责人或成员」的项目，总数 total 在 SQL 中同步限定；不逐行查成员。</div>
+              <div class="note amber">切换客户时先清空旧列表并用请求令牌丢弃过期响应，避免慢响应串页。</div>
+              <div class="note gray">标签是否显示由表单配置 detailTabs（可改名/启停）与 DELIVERY:READ 决定；用户可在「标签设置」隐藏。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><strong>视图 B · 丁（非成员，客户可读）</strong><small>不泄漏项目名称与数量</small></div>
+      <div class="panel-body">
+        <div class="drawer">
+          <div class="drawer-top">
+            <div class="drawer-title">
+              <b>星河社团</b>
+              <small>客户详情对丁正常可见；丁未加入任何交付项目</small>
+            </div>
+            <span class="avatar">星</span>
+          </div>
+          <div class="tabs">
+            <div class="tab">客户</div>
+            <div class="tab">联系人信息</div>
+            <div class="tab">跟进记录</div>
+            <div class="tab active"><span class="dot"></span>项目交付</div>
+            <div class="tab">变更记录</div>
+          </div>
+          <div class="content">
+            <div class="empty">
+              <b>暂无交付项目</b>
+              当前客户下没有对你可见的交付项目。如需参与，请联系项目负责人在项目中添加你。
+            </div>
+            <div class="annot">
+              <div class="note gray">列表返回 rows: []、total: 0，不返回任何项目名或数量；直接请求项目详情/历史/附件均返回 403「资源不存在或无权访问」。</div>
+              <div class="note red">「新建项目」按钮：丁若无 DELIVERY:ADD 不显示；即使有权限位但客户不可读/在公海也会被服务端拒绝。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. 项目详情 -->
+  <div class="section-title">
+    <h2>2. 项目详情抽屉（甲视角）</h2>
+    <em>成员与角色、里程碑状态、当前版本标记、归档入口、时间线</em>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><strong>项目：星河社团-招新海报</strong><small>状态 ACTIVE · lockVersion 3 · 负责人甲</small></div>
+    <div class="panel-body">
+      <div class="grid-2">
+        <div>
+          <div class="block">
+            <div class="block-head"><b>成员与角色</b><span class="btn" style="height:26px;">管理成员</span></div>
+            <div class="block-body">
+              <div class="member-row">
+                <span class="member"><span class="who">甲</span><span class="tag owner">负责人 OWNER</span></span>
+                <span class="member"><span class="who">乙</span><span class="tag deliver">交付成员 DELIVERER</span></span>
+                <span class="member"><span class="who">丙</span><span class="tag review">验收人 REVIEWER</span></span>
+                <span class="member"><span class="who">丙 2</span><span class="tag review">验收人 REVIEWER</span><span class="chip gray" style="padding:0 6px;">竞态测试</span></span>
+              </div>
+              <div class="callout" style="margin-top:10px;">同一用户在同一项目只能有一种角色；负责人不占成员行，不能被加入成员表或移除；有待审里程碑时至少保留一名可用验收人（同组织 + 当前客户可读 + 非该版本提交人）。</div>
+            </div>
+          </div>
+
+          <div class="block">
+            <div class="block-head">
+              <b>里程碑</b>
+              <span class="btn" style="height:26px;">+ 新建里程碑</span>
+            </div>
+            <div class="block-body">
+              <div class="block" style="margin-bottom:8px;">
+                <div class="block-head">
+                  <b>M1 · 招新海报定稿</b>
+                  <span class="status review">IN_REVIEW · 当前 V2 · 锁 3</span>
+                </div>
+                <div class="block-body">
+                  <div class="kv">
+                    <dt>验收标准</dt>
+                    <dd>日期与报名页一致、二维码可读、提交印刷 PDF 和预览 PNG</dd>
+                    <dt>历史摘要</dt>
+                    <dd>V1 退回（丙：活动日期应为 9 月 21 日） → V2 待审（乙，2026-12-25 16:40）</dd>
+                    <dt>可执行动作</dt>
+                    <dd><span class="chip gray">编辑标准（已冻结，不可用）</span> <span class="chip blue">查看历史</span></dd>
+                  </div>
+                </div>
+              </div>
+              <div class="block" style="margin-bottom:0;">
+                <div class="block-head">
+                  <b>M2 · 报名二维码单独出图</b>
+                  <span class="status open">OPEN · V0 · 锁 0</span>
+                </div>
+                <div class="block-body">
+                  <div class="kv">
+                    <dt>验收标准</dt>
+                    <dd>二维码可被微信识别，尺寸不小于 300×300，输出 PNG</dd>
+                    <dt>可执行动作</dt>
+                    <dd><span class="chip blue">编辑标准（提交前可改）</span> <span class="chip">查看历史</span></dd>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="callout warn"><b>归档前置：</b>至少 1 个里程碑且全部 ACCEPTED。当前 M2 仍为 OPEN，归档按钮可点击但服务端会拒绝并提示「存在未通过里程碑」；归档后所有写操作关闭，只读可查，新增需求请新建里程碑。</div>
+        </div>
+
+        <div class="stack">
+          <div class="block" style="margin:0;">
+            <div class="block-head"><b>时间线（delivery_event）</b><span class="link">查看全部</span></div>
+            <div class="block-body">
+              <ul class="timeline">
+                <li><time>16:40</time><div><b>乙 提交 V2</b><span class="desc">M1 · 状态 CHANGES_REQUESTED → IN_REVIEW · 锁 2→3 · 请求 demo-v2-submit</span></div></li>
+                <li><time>16:12</time><div><b>丙 退回 V1</b><span class="desc">M1 · 状态 IN_REVIEW → CHANGES_REQUESTED · 原因：活动日期应为 9 月 21 日 · 锁 1→2</span></div></li>
+                <li><time>15:58</time><div><b>乙 提交 V1</b><span class="desc">M1 · 状态 OPEN → IN_REVIEW · 首次提交冻结验收标准 · 锁 0→1</span></div></li>
+                <li><time>15:40</time><div><b>甲 新建里程碑 M2</b><span class="desc">M2 · OPEN · 锁 0</span></div></li>
+                <li><time>15:20</time><div><b>甲 配置成员</b><span class="desc">加入乙（交付成员）、丙（验收人）</span></div></li>
+                <li><time>15:10</time><div><b>甲 创建项目</b><span class="desc">负责人甲 · ACTIVE</span></div></li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="block" style="margin:0;">
+            <div class="block-head"><b>历史（点击里程碑按需加载）</b></div>
+            <div class="block-body">
+              <div class="callout">项目详情只返回里程碑摘要与版本标记；点击某个里程碑后再请求 <code>GET /delivery/milestone/history/{id}</code>，展示 V1/V2 版本、文件元数据（名称/大小/sha256）、提交人、时间、标准快照、决定与原因。</div>
+            </div>
+          </div>
+
+          <div class="drawer-actions" style="border-top:none;background:transparent;padding:0;justify-content:flex-start;">
+            <span class="btn danger disabled">归档项目（待全部里程碑通过）</span>
+            <span class="btn">刷新</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. 提交抽屉 -->
+  <div class="section-title">
+    <h2>3. 提交抽屉（乙） · 提交 V2</h2>
+    <em>展示冻结标准、将生成的版本号、上次退回原因；提交中禁用；超时不显示为验收失败</em>
+  </div>
+  <div class="grid-2">
+    <div class="panel">
+      <div class="panel-head"><strong>提交版本 · M1 招新海报定稿</strong><small>角色：交付成员乙</small></div>
+      <div class="panel-body">
+        <div class="drawer">
+          <div class="drawer-top">
+            <div class="drawer-title">
+              <b>提交 V2</b>
+              <small>项目：星河社团-招新海报 · 里程碑：招新海报定稿（状态 CHANGES_REQUESTED · 锁 2）</small>
+            </div>
+            <span class="status changes">CHANGES_REQUESTED</span>
+          </div>
+          <div class="content">
+            <div class="callout success">
+              <b>验收标准（首次提交时已冻结，不可修改）</b><br />
+              日期与报名页一致、二维码可读、提交印刷 PDF 和预览 PNG
+            </div>
+            <div class="callout warn" style="margin-top:8px;">
+              <b>上一版（V1）退回原因 · 丙 · 2026-12-25 16:12</b><br />
+              活动日期应为 9 月 21 日，请更新 PDF 和预览图
+            </div>
+
+            <div class="field" style="margin-top:12px;">
+              <label>提交说明<span class="req">*</span></label>
+              <div class="input area">已按退回意见将活动日期修正为 9 月 21 日，重新导出印刷 PDF 与预览 PNG。</div>
+            </div>
+            <div class="field">
+              <label>版本文件<span class="req">*</span> <span style="color:var(--text-3);font-weight:400;">仅 PDF / PNG；至少 1 个、最多 5 个；单文件 ≤ 20MB、合计 ≤ 40MB</span></label>
+              <div class="file">
+                <span class="name"><span class="f-icon pdf">PDF</span><span>星河社团_招新海报_0901_印刷版.pdf</span></span>
+                <span class="size">2.4 MB</span>
+                <span class="ops"><span>预览</span><span>移除</span></span>
+              </div>
+              <div class="file">
+                <span class="name"><span class="f-icon png">PNG</span><span>星河社团_招新海报_0901_预览.png</span></span>
+                <span class="size">860 KB</span>
+                <span class="ops"><span>预览</span><span>移除</span></span>
+              </div>
+              <div class="file" style="border-style:dashed;color:var(--text-3);justify-content:center;">点击或拖拽上传临时文件（POST /attachment/upload/temp）</div>
+            </div>
+            <div class="callout info" style="margin-top:10px;">
+              提交将生成 <b>V2</b>（`revision_no=2`，expectedVersion=2，requestId 自动生成并在重试时复用）。提交成功后 M1 进入 IN_REVIEW、锁 3；V1 的文件与退回原因保持不变。
+            </div>
+          </div>
+          <div class="drawer-actions">
+            <span class="btn">取消</span>
+            <span class="btn primary">提交 V2</span>
+            <span class="btn disabled">提交中…（禁用重复点击）</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="panel">
+        <div class="panel-head"><strong>提交后的两种异常态</strong><small>按 FR-42 / §8.2</small></div>
+        <div class="panel-body">
+          <div class="banner warn"><span><b>结果待确认：</b>网络超时或服务临时故障（500），客户端尚未确认是否提交成功。</span><span class="btn" style="height:26px;">查询当前结果</span></div>
+          <div class="callout">沿用原 requestId 重试：若服务端已成功且载荷一致，返回原结果引用（replayed=true），不会生成第二个版本；若尚未成功则正常执行一次。提交按钮保持禁用直到结果明确。</div>
+          <div class="banner error" style="margin-top:12px;"><span><b>版本已更新，请刷新：</b>收到 409 时说明锁版本或状态已变化（例如另一名提交人已先提交）。</span><span class="btn" style="height:26px;">刷新项目详情</span></div>
+          <div class="callout">刷新后重新读取当前里程碑与最新版本；不自动换 requestId 重试，不自动提交到新版本。</div>
+          <div class="banner info" style="margin-top:12px;"><span><b>请求号复用：</b>同一 requestId 被用于不同内容（409 / 101409）。</span></div>
+          <div class="callout">刷新页面后重新发起操作，生成新的 requestId；不静默替换原请求。</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><strong>校验提示（前端 + 后端）</strong><small>对应 T05</small></div>
+        <div class="panel-body">
+          <div class="callout warn">空附件 / 重复附件 ID / 失效或已过期的临时 ID / 他人的临时文件 / 已转正的附件 ID / 其他版本用过的 tempId / 非 PDF、PNG / 超限：一律拒绝并提示；不产生半成品版本、不绑定任何文件。</div>
+          <div class="callout" style="margin-top:8px;">文件复制失败或事件写入失败时数据库整体回滚；可能残留的磁盘文件按请求号 + 候选 revisionId 只读对账，不按目录批量删除。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 内部验收抽屉 -->
+  <div class="section-title">
+    <h2>4. 内部验收抽屉（丙） · 核对 V2</h2>
+    <em>操作前同时展示验收标准、版本号、文件、提交人、退回原因；按钮带版本号；退回原因必填</em>
+  </div>
+  <div class="grid-2">
+    <div class="panel">
+      <div class="panel-head"><strong>内部验收 · V2</strong><small>角色：验收人丙（非提交人）</small></div>
+      <div class="panel-body">
+        <div class="drawer">
+          <div class="drawer-top">
+            <div class="drawer-title">
+              <b>验收 V2 · 招新海报定稿</b>
+              <small>项目：星河社团-招新海报 · 版本：V2（revisionId=rev-demo-02）</small>
+            </div>
+            <span class="status review">IN_REVIEW</span>
+          </div>
+          <div class="content">
+            <div class="block">
+              <div class="block-head"><b>验收标准（已冻结）</b><span class="chip gray">首次提交 V1 时冻结</span></div>
+              <div class="block-body">日期与报名页一致、二维码可读、提交印刷 PDF 和预览 PNG</div>
+            </div>
+
+            <div class="block">
+              <div class="block-head"><b>本次提交</b><span class="chip">锁版本 3</span></div>
+              <div class="block-body">
+                <div class="kv">
+                  <dt>版本号</dt><dd><b>V2</b>（V1 已退回，当前步骤只处理 V2）</dd>
+                  <dt>提交人</dt><dd>乙 · 交付成员 · 2026-12-25 16:40</dd>
+                  <dt>提交说明</dt><dd>已按退回意见将活动日期修正为 9 月 21 日，重新导出印刷 PDF 与预览 PNG。</dd>
+                  <dt>文件</dt><dd>
+                    <div class="file">
+                      <span class="name"><span class="f-icon pdf">PDF</span><span>星河社团_招新海报_0901_印刷版.pdf</span></span>
+                      <span class="size">2.4 MB · sha256 8f2a…</span>
+                      <span class="ops"><span>预览</span><span>下载</span></span>
+                    </div>
+                    <div class="file">
+                      <span class="name"><span class="f-icon png">PNG</span><span>星河社团_招新海报_0901_预览.png</span></span>
+                      <span class="size">860 KB · sha256 c41d…</span>
+                      <span class="ops"><span>预览</span><span>下载</span></span>
+                    </div>
+                  </dd>
+                </div>
+              </div>
+            </div>
+
+            <div class="block">
+              <div class="block-head"><b>版本历史摘要</b><span class="link">查看完整历史</span></div>
+              <div class="block-body">
+                <div class="kv">
+                  <dt>V1</dt><dd>乙 · 2026-12-25 15:58 · <span class="status changes" style="padding:0 7px;">REJECT</span> 丙：活动日期应为 9 月 21 日，请更新 PDF 和预览图（文件保留，可独立下载）</dd>
+                  <dt>V2</dt><dd>乙 · 2026-12-25 16:40 · 待验收（本抽屉正在处理）</dd>
+                </div>
+              </div>
+            </div>
+
+            <div class="field" style="margin-top:12px;">
+              <label>验收意见（退回时必填<span class="req">*</span>；通过时可选备注）</label>
+              <div class="input area">核对 V2：活动日期已修正为 9 月 21 日，与报名页一致；二维码可读；PDF 与 PNG 均已更新。备注：印刷出血位建议保留 3mm。（示例文案，仅作说明）</div>
+            </div>
+            <div class="callout warn">操作前请核对：项目名、版本号 V2、验收标准、提交人（非本人）、文件内容。按钮文案必须带版本号：「通过 V2」「退回 V2」。</div>
+          </div>
+          <div class="drawer-actions">
+            <span class="btn">取消</span>
+            <span class="btn danger">退回 V2</span>
+            <span class="btn success">通过 V2</span>
+            <span class="btn disabled">处理中…（禁用重复点击）</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="panel">
+        <div class="panel-head"><strong>过期页面（旧标签页操作 V1）</strong><small>对应 T08 / FR-21</small></div>
+        <div class="panel-body">
+          <div class="stale">
+            <div class="drawer">
+              <div class="drawer-top">
+                <div class="drawer-title">
+                  <b>验收 V1 · 招新海报定稿（旧页面）</b>
+                  <small>页面打开时 V1 待审；现在已是 V2 待审</small>
+                </div>
+                <span class="status changes">已过期</span>
+              </div>
+              <div class="content drawer-body-dim">
+                <div class="block"><div class="block-head"><b>当时展示</b><span class="chip gray">V1 · 页面载入时的快照</span></div><div class="block-body">页面仍显示 V1 待审、锁版本 1；实际服务端已为 V2 待审、锁版本 3。</div></div>
+                <div class="kv" style="margin-top:8px;"><dt>操作</dt><dd>点击「通过 V1」或「退回 V1」</dd></div>
+              </div>
+            </div>
+            <div class="banner error" style="margin-top:10px;margin-bottom:0;">
+              <span><b>版本已更新，请刷新。</b>当前待验收版本为 V2，本次操作未生效。</span>
+              <span class="btn" style="height:26px;">刷新到最新版本</span>
+            </div>
+            <div class="callout" style="margin-top:8px;">服务端返回 409（`delivery.conflict.revision_changed`），不产生决定/事件；刷新后定位到 V2，由验收人重新核对并决定；<b>禁止自动通过 V2、禁止自动把 V1 的决定套用到 V2</b>。网络超时时显示「结果待确认」，先查当前结果或按原请求重试。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><strong>验收人视角的操作边界</strong><small>对应 §4 权限矩阵</small></div>
+        <div class="panel-body">
+          <div class="callout success"><b>丙（验收人）可以：</b>查看项目详情、历史、下载 V1/V2 文件；对当前待审版本通过或退回；退回必须填写原因；多验收人时首个有效决定生效（另一人随后收到 409）。</div>
+          <div class="callout error" style="margin-top:8px;"><b>丙不可以：</b>提交/重交版本（交付成员专属）；配置成员/里程碑或归档（负责人专属）；验收本人提交的版本（即使之后被改为验收人，`reviewer_id == submitted_by` 仍拒绝）；修改或删除已提交版本/决定（无接口，一律拒绝）。</div>
+          <div class="callout" style="margin-top:8px;">若 V1 被退回后历史中查看 V1：仍显示当时的 REJECT 原因、文件与提交说明；V2 有独立文件、独立决定；两版互不覆盖。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. 角色走查 -->
+  <div class="section-title">
+    <h2>5. 逐条对照角色走查（摘要）</h2>
+    <em>完整 18 步见 docs/requirements.md §8.3</em>
+  </div>
+  <div class="walk">
+    <table>
+      <thead>
+        <tr><th style="width:56px;">步骤</th><th style="width:80px;">操作人</th><th>动作</th><th>预期结果</th><th style="width:90px;">用例</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>甲</td><td>配置乙、丙对客户可见；打开客户详情「项目交付」</td><td>甲看到空态与「新建项目」；乙丙可见该客户；丁可看客户</td><td>T02</td></tr>
+        <tr><td>2</td><td>甲</td><td>创建项目「星河社团-招新海报」</td><td>ACTIVE、负责人甲；重启后仍在；写 PROJECT_CREATED</td><td>T02</td></tr>
+        <tr><td>3</td><td>甲</td><td>加入乙（交付成员）、丙（验收人）</td><td>成功并写成员事件；试图加入甲自己/移除负责人被拒</td><td>T03</td></tr>
+        <tr><td>4</td><td>甲</td><td>建里程碑 M1 并写验收标准</td><td>OPEN、V0、锁 0；提交前可编辑</td><td>T04</td></tr>
+        <tr><td>5</td><td>乙</td><td>提交说明 + 错误日期的 V1 PDF、PNG</td><td>V1 IN_REVIEW、锁 1、标准快照冻结；文件可下载核对</td><td>T04</td></tr>
+        <tr><td>6</td><td>丁</td><td>打开同一客户项目交付；直接请求项目/文件 ID</td><td>列表空 total=0；直接请求 403；原客户/普通附件正常</td><td>T02/T15</td></tr>
+        <tr><td>7</td><td>丙</td><td>退回 V1：先空原因，再填「活动日期应为 9 月 21 日…」</td><td>空原因被拒；成功后 V1 唯一 REJECT、CHANGES_REQUESTED、锁 2</td><td>T06</td></tr>
+        <tr><td>8</td><td>丙</td><td>对 V1 再次通过（旧页面/重复操作）</td><td>409 并提示刷新；决定/事件数不变</td><td>T08</td></tr>
+        <tr><td>9</td><td>乙</td><td>查看退回原因，提交修正后的 V2</td><td>V2 IN_REVIEW、锁 3；V1/V2 版本与文件互不覆盖；V1 原因仍可读</td><td>T07</td></tr>
+        <tr><td>10</td><td>丙</td><td>在旧标签页点「通过 V1」</td><td>409「版本已更新，请刷新」；V2 仍待审</td><td>T08</td></tr>
+        <tr><td>11</td><td>丙</td><td>刷新后核对 V2 并点「通过 V2」</td><td>V2 唯一 APPROVE、ACCEPTED、accepted_revision_id=V2、锁 4</td><td>T10</td></tr>
+        <tr><td>12</td><td>甲</td><td>存在未通过里程碑时归档</td><td>被拒并提示；全部通过后才可归档</td><td>T10</td></tr>
+        <tr><td>13</td><td>甲</td><td>归档项目；归档后尝试新增/重交/改成员</td><td>ARCHIVED；写操作全部 409；历史与文件仍可读可下载</td><td>T10/T17</td></tr>
+        <tr><td>14</td><td>丁</td><td>直接访问 V2 文件预览/下载</td><td>403；普通附件不受影响</td><td>T15</td></tr>
+        <tr><td>15</td><td>丙/乙</td><td>通过后再试再决定/新提交</td><td>409；不出现第二个决定/事件</td><td>T10/T12</td></tr>
+        <tr><td>16</td><td>管理员</td><td>未加入项目却尝试查看/验收</td><td>403（管理员不自动获得交付角色）</td><td>T09 补充</td></tr>
+        <tr><td>17</td><td>甲/新负责人</td><td>客户转交、协作人到期、转公海后再访问</td><td>旧成员立即 403；新负责人未加入前不可查；不自动移交</td><td>T16</td></tr>
+        <tr><td>18</td><td>全体</td><td>重启前后端并重新登录复查</td><td>V1/V2 文件、决定、事件、归档状态完整；原标签正常</td><td>T01/T18</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="foot">
+    说明：本页为 W02.4 静态界面草图（非最终视觉规范），仅用于逐条对照角色走查与需求确认；页面组件实际位置与交互约束见 <a href="./requirements.md">docs/requirements.md</a> §8，代码追踪见 <a href="./code-trace.md">docs/code-trace.md</a>，复用边界见 <a href="./reuse-analysis.md">docs/reuse-analysis.md</a>。所有名称、编号、哈希前缀与时间为虚构示例。
+  </div>
+</div>
+</body>
+</html>
