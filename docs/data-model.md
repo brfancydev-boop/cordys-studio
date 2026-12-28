@@ -121,3 +121,14 @@
 3. 成员全量替换在项目行锁（`delivery_project` `SELECT … FOR UPDATE`）内完成，`lock_version` 条件更新；`uk_org_project_user` 兜底。
 4. W04.1 新建 `delivery_revision` 等 5 张表时使用下一未占用序号 `1.10.4`；届时以 `current_revision_id`/`accepted_revision_id` 关联版本，不补物理外键。
 5. 权限位变更只影响角色配置；不要在前端用 `DELIVERY:*` 代替项目角色判断，最终判权统一在 `DeliveryAccessService`。
+
+## 7. W03.2 服务层落地约定（2026-12-28）
+
+| 项 | 落地方式 |
+| --- | --- |
+| 项目创建 | `DeliveryProjectService.addProject`：`owner_id`/组织/审计列只取会话；名称 `trim` 后 1–100；客户同组织且经上游 `CUSTOMER_MANAGEMENT_READ` 校验可读、非公海（`in_shared_pool`）；写 `delivery_project` 一行，`status=ACTIVE`、`lock_version=0` |
+| 按客户分页 | `ExtDeliveryProjectMapper.pageProjects`：`WHERE organization_id=? AND customer_id=? AND (owner_id=? OR EXISTS member)`；`keyword` 对 `name` 模糊；排序 `update_time DESC, id DESC`；`milestoneTotal/acceptedCount` 相关子查询计数；负责人名经 `UserQueryService.getUserNameMap` 批量补齐；空结果 `total=0` |
+| 成员全量替换 | `DeliveryProjectService.saveMembers`：锁项目行 → 可见性/客户可读/负责人 → ACTIVE → `expectedVersion == lock_version` → 成员校验（仅 `DELIVERER/REVIEWER`、同组织、客户可读、无重复、不含负责人、有待审里程碑须留 `REVIEWER`）→ `increaseLockVersion` 条件更新（必须 1 行）→ `deleteByProject` + `batchInsert` 新清单 |
+| 里程碑新增 | `DeliveryMilestoneService.addMilestone`：锁项目行 → 可见性/客户可读/负责人 → ACTIVE → 插入 `status=OPEN`、`revision_no=0`、`lock_version=0`、版本 ID 列为空；不改项目 `lock_version` |
+| 错误分层 | 参数 `400/100400`（`delivery.param.*`）；不可见/角色不允许 `403/100403`（`delivery.resource.invisible` / `delivery.action.forbidden` / `delivery.customer.in_pool`）；状态或版本冲突 `409/100409`（`delivery.conflict.project_closed` / `delivery.conflict.version_stale`）；具体文案在 `messageDetail` |
+| 暂缓项 | `delivery_event` 在 W04.1 建表后补写 `PROJECT_CREATED`、`MEMBER_*`、`MILESTONE_CREATED` 事件；`delivery_receipt`、`REQUEST_CONFLICT(101409)` 留待 W05；目标成员的审批状态逐人校验留待 W07 复查 |

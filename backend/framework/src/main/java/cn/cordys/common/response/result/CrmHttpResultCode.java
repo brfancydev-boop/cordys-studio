@@ -67,7 +67,12 @@ public enum CrmHttpResultCode implements IResultCode {
     /**
      * 资源未找到
      */
-    NOT_FOUND(100404, "http_result_not_found");
+    NOT_FOUND(100404, "http_result_not_found"),
+
+    /**
+     * 状态冲突（版本过期、资源状态不允许当前操作等），后三位映射 HTTP 409
+     */
+    CONFLICT(100409, "http_result_conflict");
 
     private final int code;
     private final String message;

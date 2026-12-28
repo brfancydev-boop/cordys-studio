@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="cn.cordys.crm.delivery.mapper.ExtDeliveryProjectMapper">
+    <!-- 成员范围必须在 SQL 内限定：非成员（含管理员未加入时）查不到任何行，total 为 0 -->
+    <select id="pageProjects" resultType="cn.cordys.crm.delivery.dto.response.DeliveryProjectListResponse">
+        SELECT p.id,
+               p.name,
+               p.owner_id AS ownerId,
+               p.status,
+               p.update_time AS updateTime,
+               (SELECT COUNT(1)
+                FROM delivery_milestone m
+                WHERE m.organization_id = p.organization_id
+                  AND m.project_id = p.id) AS milestoneTotal,
+               (SELECT COUNT(1)
+                FROM delivery_milestone m
+                WHERE m.organization_id = p.organization_id
+                  AND m.project_id = p.id
+                  AND m.status = 'ACCEPTED') AS acceptedCount
+        FROM delivery_project p
+        WHERE p.organization_id = #{organizationId}
+          AND p.customer_id = #{customerId}
+          AND (p.owner_id = #{userId}
+               OR EXISTS (
+                   SELECT 1
+                   FROM delivery_member dm
+                   WHERE dm.organization_id = p.organization_id
+                     AND dm.project_id = p.id
+                     AND dm.user_id = #{userId}
+               ))
+        <if test="keyword != null and keyword != ''">
+            AND p.name LIKE CONCAT('%', #{keyword}, '%')
+        </if>
+        ORDER BY p.update_time DESC, p.id DESC
+    </select>
+
+    <select id="selectForUpdate" resultType="cn.cordys.crm.delivery.domain.DeliveryProject"
+            flushCache="true" useCache="false">
+        SELECT *
+        FROM delivery_project
+        WHERE id = #{id}
+          AND organization_id = #{organizationId}
+        FOR UPDATE
+    </select>
+
+    <!-- 条件更新：状态、组织、锁版本同时匹配才成功；影响行数不为 1 时调用方必须回滚 -->
+    <update id="increaseLockVersion">
+        UPDATE delivery_project
+        SET lock_version = lock_version + 1,
+            update_time  = #{updateTime},
+            update_user  = #{userId}
+        WHERE id = #{id}
+          AND organization_id = #{organizationId}
+          AND status = 'ACTIVE'
+          AND lock_version = #{expectedVersion}
+    </update>
+</mapper>

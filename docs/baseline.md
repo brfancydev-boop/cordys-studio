@@ -271,3 +271,62 @@ mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=PageHelperCountSqlParserInteg
 - 隔离环境后端 8081 使用新 jar 运行在 `cordys-studio`（已升级至 `1.10.3.2`）；前端 5173 本阶段未启动。
 - 已确认默认授权决策：内置三角色均授予 5 个权限位（`sales_staff` 含 `REVIEW`，用于演示中丙以销售角色担任验收人）；真正能否验收仍由项目 `REVIEWER`、禁止自验与状态/锁版本校验把关。
 - 下一步 W03.2：在 `crm/delivery` 实现创建项目、添加成员、添加里程碑、按客户查询项目，并补组织/客户可读校验。
+
+## 13. W03.2 交付项目、成员、里程碑接口与按客户查询（2026-12-28）
+
+### 13.1 落地接口
+
+| 方法/路径 | 权限 | 行为与校验 | 返回 |
+| --- | --- | --- | --- |
+| `POST /delivery/project/add` | `DELIVERY:ADD` | 客户必须同组织且当前用户可读（复用上游 `ResourcePermissionService.checkResourcePermission(CUSTOMER_MANAGEMENT_READ, ...)`）、非公海；项目名去空白后 1–100 字符；`owner_id` 固定为会话用户，组织取当前组织；请求体伪造的 `ownerId/organizationId` 被忽略 | `{id, customerId, name, ownerId, status:"ACTIVE", lockVersion:0}` |
+| `POST /delivery/project/page` | `DELIVERY:READ` | 客户必须可读；先校验再分页；SQL 内限定 `owner_id = 当前用户 OR EXISTS(delivery_member 当前用户)`，非成员得到 `total=0` 空列表；支持 `keyword` 名称模糊匹配；按 `update_time desc, id desc` 稳定排序；`milestoneTotal`/`acceptedCount` 子查询计数，负责人名批量补齐 | `PageUtils` 的 `Pager<List<DeliveryProjectListResponse>>`（`current/pageSize/list/total`） |
+| `POST /delivery/project/members` | `DELIVERY:UPDATE` | 负责人 + 项目 ACTIVE + `expectedVersion` 匹配 + 客户当前可读；成员角色仅 `DELIVERER/REVIEWER`，拒绝 `OWNER` 与重复用户、拒绝 `owner_id`；目标用户须属于当前组织且当前对客户可读；存在 `IN_REVIEW` 里程碑时至少保留一名 `REVIEWER`；全量替换成员并 `lock_version + 1` | `{projectId, lockVersion, members:[{userId, userName, role}]}` |
+| `POST /delivery/milestone/add` | `DELIVERY:UPDATE` | 负责人 + 项目 ACTIVE + 客户可读；标题去空白 1–100、验收标准去空白 1–2000；初始 `status=OPEN`、`revision_no=0`、`lock_version=0`、版本 ID 列为 `NULL` | `{id, projectId, title, criteria, status, revisionNo, lockVersion}` |
+
+说明：W03.2 未实现里程碑编辑/归档/提交/验收接口（按执行手册留给后续周次）；项目行锁已按统一锁序先行，W04/W05 可直接复用。
+
+### 13.2 变更文件
+
+| 文件 | 变更 |
+| --- | --- |
+| `backend/framework/.../CrmHttpResultCode.java` | 新增 `CONFLICT(100409, "http_result_conflict")`，后三位映射 HTTP 409；`REQUEST_CONFLICT(101409)` 留待 W05 幂等实现 |
+| `backend/crm/.../i18n/cordys-crm_zh_CN.properties` / `cordys-crm_en_US.properties` | 各新增 24 个键：`http_result_conflict`、`delivery.resource.invisible`、`delivery.action.forbidden`、`delivery.customer.in_pool`、2 个 `delivery.conflict.*` 与 19 个 `delivery.param.*`；错误详情通过 `messageDetail` 返回，前端 `lib-shared` 现有逻辑直接展示 |
+| `backend/crm/.../crm/delivery/constants/` | `DeliveryConstants`（名称/标题 100、标准 2000 限额）、`DeliveryProjectStatus`、`DeliveryMemberRole`、`DeliveryMilestoneStatus`、`DeliveryErrors`（统一 `VALIDATE_FAILED/FORBIDDEN/CONFLICT` 与国际化键） |
+| `backend/crm/.../crm/delivery/domain/` | `DeliveryProject`、`DeliveryMember`、`DeliveryMilestone`（继承 `BaseModel`，含 `organizationId`） |
+| `backend/crm/.../crm/delivery/dto/request/` | `DeliveryProjectAddRequest`、`DeliveryProjectPageRequest`（继承 `BasePageRequest`）、`DeliveryMemberItemRequest`、`DeliveryMemberSaveRequest`、`DeliveryMilestoneAddRequest` |
+| `backend/crm/.../crm/delivery/dto/response/` | `DeliveryProjectAddResponse`、`DeliveryProjectListResponse`、`DeliveryMemberResponse`、`DeliveryMemberSaveResponse`、`DeliveryMilestoneAddResponse` |
+| `backend/crm/.../crm/delivery/mapper/` | `ExtDeliveryProjectMapper` + `.xml`（成员范围分页、`SELECT ... FOR UPDATE`、带 ACTIVE/`lock_version` 条件的 `increaseLockVersion`）、`ExtDeliveryMemberMapper` + `.xml`（`countMember`、`deleteByProject`） |
+| `backend/crm/.../crm/delivery/service/` | `DeliveryAccessService`（客户可读、公海拒绝、目标成员可读/同组织、项目可见性与负责人判定）、`DeliveryProjectService`（创建、分页、成员替换）、`DeliveryMilestoneService`（新增里程碑） |
+| `backend/crm/.../crm/delivery/controller/` | `DeliveryProjectController`（`/delivery/project/{page,add,members}`）、`DeliveryMilestoneController`（`/delivery/milestone/add`），操作人与组织只取 `SessionUtils`/`OrganizationContext` |
+| `backend/crm/src/test/java/cn/cordys/crm/delivery/service/` | `DeliveryAccessServiceTest`（11 例）、`DeliveryProjectServiceTest`（18 例）、`DeliveryMilestoneServiceTest`（5 例），纯 Mockito 单测，共 34 例 |
+| `docs/data-model.md` | 新增 §7「W03.2 服务层落地约定」；`docs/requirements.md` §7.1/§7.2 分页参数对齐 `current/pageSize` |
+
+### 13.3 关键实现决定
+
+1. **负责人绑定**：`addProject` 只用 `SessionUtils.getUserId()` 写入 `owner_id` 与审计字段，请求 DTO 不含负责人/组织字段，从输入层杜绝伪造。
+2. **客户可读复用上游**：`DeliveryAccessService.requireReadableCustomer` 先按组织取客户，再调用 `ResourcePermissionService.checkResourcePermission(CUSTOMER_MANAGEMENT_READ, customerId, CUSTOMER, userId, orgId)`；任何上游拒绝（数据范围、协作、审批状态、权限位）都被转换为 `403 delivery.resource.invisible`，不泄漏存在性。公海判断在可读之后，返回 `403 delivery.customer.in_pool`。
+3. **目标成员可读性**：`isCustomerReadableForUser` 对管理员放行，其余按「客户读权限位 + 数据范围 `DataScopeService.hasDataPermission`」或「`CustomerCollaborationService.hasCollaboration`」判定；同组织由 `DataScopeService.getOrganizationUser` 校验。审批状态对目标成员的逐人限制未单独复刻（操作者侧已由上游完整校验），记录为 W07 复查点。
+4. **锁序与并发**：成员替换与里程碑新增均为 `@Transactional(rollbackFor=Exception.class, isolation=READ_COMMITTED)`；先 `SELECT ... FOR UPDATE` 锁 `delivery_project`，再做权限/客户/状态/`expectedVersion`/成员校验，随后条件更新 `lock_version = lock_version + 1`（必须影响 1 行），成员替换再「删旧插新」。条件更新失败与唯一键冲突由事务回滚兜底。归档后写操作返回 `409 delivery.conflict.project_closed`，版本过期返回 `409 delivery.conflict.version_stale`。
+5. **成员全量替换为「先删后插」**：同一用户同一项目仍由 `uk_org_project_user` 兜底；预校验重复用户，避免依赖唯一键报错；空清单在无待审里程碑时允许。W04.1 补 `delivery_event` 后将在同一事务内按变更前后差集写 `MEMBER_ADDED/MEMBER_REMOVED/MEMBER_ROLE_CHANGED` 事件。
+6. **事件暂缓**：W03.2 按手册只写三张基础表；`delivery_event` 在 W04.1 建立，`PROJECT_CREATED`、成员事件与里程碑事件将在 W04.1 接入时补齐（创建/成员写入点已集中在 `DeliveryProjectService`，便于加事件）。
+7. **分页返回**：沿用上游 `PageHelper + PageUtils.setPageInfo`，请求体沿用 `BasePageRequest.current/pageSize`（需求草案的 `pageNo` 在实现时对齐仓库约定）。
+
+### 13.4 验证记录
+
+- 新增单测：`TEMP=D:/temp TMP=D:/temp mvn -B -ntp -f backend/pom.xml -pl crm -am test -Dtest='DeliveryAccessServiceTest,DeliveryProjectServiceTest,DeliveryMilestoneServiceTest' -Dsurefire.failIfNoSpecifiedTests=false` → 34 例全部通过（0 失败/错误/跳过）。
+- 全量非集成单测：`TEMP=D:/temp TMP=D:/temp mvn -B -ntp -f backend/pom.xml -pl crm -am test -DexcludedGroups=integration -DskipAntRunForJenkins` → `Tests run: 2365, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS。
+- 重新构建 `app-main.jar`（`-pl app -am install -DskipTests`）并以 `D:/cordys-studio-data/conf/cordys-crm.properties` 在 8081 重启；未触发新迁移（库仍为 `1.10.3.2`）。
+- 8081 直连冒烟（临时测试用户经 SQL 夹具创建，完成后已全部清理；密码沿用隔离库 admin 已改口令，不写入仓库）：
+  - 管理员（会话用户）创建项目成功：`id=539221057974870019`，`ownerId=admin`、`status=ACTIVE`、`lockVersion=0`；请求体伪造 `ownerId/organizationId` 被忽略。
+  - 负责人分页 `total=1`、`ownerName=Administrator`、`milestoneTotal=0`；非成员分页 `total=0`、`list=[]`；加入成员后交付成员分页 `total=1`、`milestoneTotal=1`；关键字未命中 `total=0`。
+  - 新增里程碑成功：`id=539221057974870020`，`status=OPEN`、`revisionNo=0`、`lockVersion=0`，title/criteria 已去首尾空白；数据库 `current_revision_id/accepted_revision_id` 为 `NULL`。
+  - 成员全量替换：`expectedVersion=0` 成功返回 `lockVersion=1` 与 2 名成员（交付成员乙/验收人丙）；再次以 `expectedVersion=1` 替换为 1 名成员返回 `lockVersion=2`，库中成员行数为 1（删旧插新生效）。
+  - 负例：非负责人成员调用成员接口 `403 delivery.action.forbidden`；非成员调用成员/里程碑接口 `403 delivery.resource.invisible`；过期 `expectedVersion` `409 delivery.conflict.version_stale`；成员含负责人 `400 delivery.param.member_is_owner`；`role=OWNER` `400 delivery.param.member_role_invalid`；未知客户建项目 `403 delivery.resource.invisible`。
+  - 数据库核对：`delivery_project` 名称为去空白后的「W03.2 烟测项目」，`lock_version=2`；`delivery_member` 一行 `DELIVERER`；`delivery_milestone` 一行 `OPEN/0/0`，审计列与组织均正确。
+- 清理：删除烟测项目/成员/里程碑与 3 个临时用户及其 `sys_user_role/sys_organization_user` 行；`delivery_project/delivery_member/delivery_milestone` 均回到 0 行；W01.3 客户与普通附件未受影响；原版库 `cordys-crm` 未启动、未改动。
+
+### 13.5 当前运行状态与下一步
+
+- 隔离后端 8081 运行 W03.2 新 jar（库 `cordys-studio`，Flyway `1.10.3.2`）；冒烟夹具与烟测业务数据已清理；前端 5173 未启动。
+- 下一步 W03.3：在客户详情抽屉接入最简「项目交付」标签，调用 `/delivery/project/page` 与 `/delivery/project/add`，新建项目后刷新可重新读出；非成员看到空态。
+- 后续：W03.4 补创建/查询/权限负例集成测试与 `docs/data-model.md` 定稿、首张前后端联调截图；W04.1 从迁移序号 `1.10.4` 起建 `delivery_event` 等 5 表，并回补 W03.2 创建/成员/里程碑事件。

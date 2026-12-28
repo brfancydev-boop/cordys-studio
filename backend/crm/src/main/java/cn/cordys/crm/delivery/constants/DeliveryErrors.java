@@ -1,0 +1,52 @@
+package cn.cordys.crm.delivery.constants;
+
+import cn.cordys.common.exception.GenericException;
+import cn.cordys.common.response.result.CrmHttpResultCode;
+import cn.cordys.common.util.Translator;
+
+/**
+ * 交付模块错误构造入口，统一 HTTP 语义与国际化键，避免各服务散落业务码。
+ */
+public final class DeliveryErrors {
+
+    private DeliveryErrors() {
+    }
+
+    /**
+     * 参数错误：返回 400 与指定国际化文案。
+     *
+     * @param messageKey 国际化消息键
+     * @return 总异常
+     */
+    public static GenericException invalidParam(String messageKey) {
+        return new GenericException(CrmHttpResultCode.VALIDATE_FAILED, Translator.get(messageKey));
+    }
+
+    /**
+     * 资源不可见：非成员、跨组织、客户不可读或资源不存在统一返回相同文案，不泄漏存在性。
+     *
+     * @return 总异常
+     */
+    public static GenericException resourceInvisible() {
+        return new GenericException(CrmHttpResultCode.FORBIDDEN, Translator.get("delivery.resource.invisible"));
+    }
+
+    /**
+     * 动作不允许：调用者可见项目，但当前角色或状态不允许该操作。
+     *
+     * @return 总异常
+     */
+    public static GenericException actionForbidden() {
+        return new GenericException(CrmHttpResultCode.FORBIDDEN, Translator.get("delivery.action.forbidden"));
+    }
+
+    /**
+     * 状态或版本冲突：返回 409 与指定国际化文案。
+     *
+     * @param messageKey 国际化消息键
+     * @return 总异常
+     */
+    public static GenericException conflict(String messageKey) {
+        return new GenericException(CrmHttpResultCode.CONFLICT, Translator.get(messageKey));
+    }
+}

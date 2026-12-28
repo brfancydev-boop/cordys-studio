@@ -278,6 +278,7 @@ erDiagram
 - 统一前缀 `/delivery`；JSON 请求/响应；沿用 `ResultHolder` 封装：成功 `{"code":100200,"message":"...","data":{...}}`，失败 `{"code":<业务码>,"message":"...","messageDetail":...}`。
 - 认证：与 Web 端一致携带 `X-AUTH-TOKEN`、`CSRF-TOKEN`、`Organization-Id`；操作人与组织由服务端会话/上下文取得，请求体不得携带并被信任的 `userId/organizationId`。
 - 所有 ID 为字符串（上游 `VARCHAR(32)`）；时间为毫秒时间戳；`expectedVersion` 为对应聚合的 `lock_version` 整数。
+- 分页沿用仓库 `BasePageRequest` 的 `current`、`pageSize`（W03.2 落地时对齐，草案中的 `pageNo` 不再使用）；响应为 `PageUtils` 的 `{current, pageSize, total, list}`。
 - 权限注解：列表/创建使用 `@CsPermission` 将客户数据范围纳入；其余接口在 Controller 标注 `@RequiresPermissions(DELIVERY:*)` 并由 `DeliveryAccessService` 统一做资源级校验（组织、客户可读、成员资格、角色、状态、非提交人）。
 - 不可见资源统一返回 403 `delivery.resource.invisible`（不泄漏存在性）；已是成员但动作不允许返回 403 `delivery.action.forbidden`（可说明角色/自验原因）；可见项目下的子资源不存在返回 404 `delivery.not_found`。
 
@@ -285,7 +286,7 @@ erDiagram
 
 | # | 方法与路径 | 主要输入 | 权限/角色 | 返回或校验 | 幂等/锁 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `POST /delivery/project/page` | `customerId`、`keyword?`、`pageNo`、`pageSize` | `DELIVERY:READ` + 客户可读；SQL 限定成员范围 | `{total, rows:[{id, name, ownerId, ownerName, status, milestoneTotal, acceptedCount, updateTime}]}`；稳定排序（`update_time desc, id desc`）；不逐行查成员（负责人名批量取，计数子查询/聚合） | 只读 |
+| 1 | `POST /delivery/project/page` | `customerId`、`keyword?`、`current`、`pageSize` | `DELIVERY:READ` + 客户可读；SQL 限定成员范围 | `{total, rows:[{id, name, ownerId, ownerName, status, milestoneTotal, acceptedCount, updateTime}]}`；稳定排序（`update_time desc, id desc`）；不逐行查成员（负责人名批量取，计数子查询/聚合） | 只读 |
 | 2 | `POST /delivery/project/add` | `customerId`、`name` | `DELIVERY:ADD` + 同组织客户可读且非公海 | `{id, customerId, name, ownerId, status:"ACTIVE", lockVersion:0}`；负责人=会话用户；写 `PROJECT_CREATED`；不声称支持重放 | 无项目行锁；重复点击可能建两个项目（前端禁用） |
 | 3 | `GET /delivery/project/get/{id}` | 项目 ID | `DELIVERY:READ` + 成员（任一角色）+ 客户可读 | `{id, customerId, name, ownerId, ownerName, status, lockVersion, members:[{userId,userName,role}], milestones:[{id,title,criteria,status,currentRevisionId,acceptedRevisionId,revisionNo,lockVersion,allowedActions}], allowedActions:{...}}`；`allowedActions` 由服务端按当前用户与状态计算，前端仅展示 | 只读 |
 | 4 | `POST /delivery/project/members` | `projectId`、`expectedVersion`、`members:[{userId, role}]` | `DELIVERY:UPDATE` + 负责人 + `ACTIVE` | 校验同组织、客户可读、无重复用户、不含负责人、待审时保留 ≥1 可用验收人；返回 `{projectId, lockVersion, members:[...]}`；写成员事件 | 锁项目行 → 校验 `expectedVersion` → 替换成员 → `project.lock_version+1` |
