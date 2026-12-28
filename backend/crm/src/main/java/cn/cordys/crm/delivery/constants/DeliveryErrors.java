@@ -41,6 +41,15 @@ public final class DeliveryErrors {
     }
 
     /**
+     * 自验禁止：验收人同时是该版本提交人时返回 403 专用文案。
+     *
+     * @return 总异常
+     */
+    public static GenericException selfReviewForbidden() {
+        return new GenericException(CrmHttpResultCode.FORBIDDEN, Translator.get("delivery.self_review.forbidden"));
+    }
+
+    /**
      * 状态或版本冲突：返回 409 与指定国际化文案。
      *
      * @param messageKey 国际化消息键

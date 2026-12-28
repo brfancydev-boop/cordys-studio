@@ -396,3 +396,27 @@ mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=PageHelperCountSqlParserInteg
 ### 15.3 下一步
 
 - W04.1：从迁移序号 `1.10.4` 新增版本、版本附件、决定、事件、请求回执五张表（`delivery_event` 等），并回补 W03.2 创建/成员/里程碑事件写点；先用表驱动单测锁定状态迁移、首次提交冻结验收标准及非法操作。
+
+## 16. W04.1 版本/版本附件/决定/事件/回执结构、状态规则与事件回补（2026-12-28）
+
+### 16.1 落地内容
+
+| 范围 | 落地方式 |
+| --- | --- |
+| 迁移 `1.10.4.1` | 新增 `migration/1.10.4/ddl/V1.10.4_1__delivery_revision.sql`：`delivery_revision`（`uk_org_milestone_revision`）、`delivery_revision_file`（`uk_attachment_id`、`uk_source_temp_id`、`idx_org_revision`）、`delivery_decision`（`uk_org_revision`）、`delivery_event`（`idx_org_project_time`）、`delivery_receipt`（`uk_org_actor_command_request`）；沿用 `VARCHAR(32)` 主键、组织/审计列、utf8mb4、不建物理外键 |
+| 领域与常量 | `domain` 新增 5 个实体；常量新增 `DeliveryEventAction`、`DeliveryDecisionResult`、`DeliveryReceiptCommand`、`DeliveryMilestoneCommand`；`DeliveryConstants` 增加提交说明 ≤1000、决定原因 ≤500、请求号 8–64 位；i18n 增加 4 个冲突/自验文案 |
+| 工作流规则 | `DeliveryWorkflowRules`：里程碑状态迁移矩阵（OPEN/CHANGES_REQUESTED→IN_REVIEW、IN_REVIEW→CHANGES_REQUESTED/ACCEPTED；ARCHIVED 优先 409 `project_closed`、ACCEPTED 再操作 409 `milestone_closed`、其余非法迁移 409 `revision_changed`）、`expectedVersion` 过期 409 `version_stale`、首次提交冻结验收标准（首次取里程碑标准去空白，后续忽略改动沿用冻结快照）、仅首次提交前可编辑里程碑、归档需 ≥1 里程碑且全部 ACCEPTED、禁止自验 403 `delivery.self_review.forbidden` |
+| 事件回补 | 新增 `DeliveryEventService`（`@Transactional` REQUIRED）；`DeliveryProjectService#addProject` 写 `PROJECT_CREATED`（after=ACTIVE）；`saveMembers` 在同一事务对比旧/新成员清单，逐条写 `MEMBER_ADDED`、`MEMBER_REMOVED`、`MEMBER_ROLE_CHANGED`（detail JSON：`userId/role` 或 `userId/fromRole/toRole`）；`DeliveryMilestoneService#addMilestone` 写 `MILESTONE_CREATED`（after=OPEN） |
+| 测试 | 新增 `DeliveryWorkflowRulesTest`（表驱动 55 例）与 `DeliveryEventServiceTest`（5 例）；更新 `DeliveryProjectServiceTest`/`DeliveryMilestoneServiceTest` 校验事件调用；更新 `DeliveryProjectControllerTests` 全新库断言（Flyway `1.10.4.1`、八表、7 个命名索引）并新增事件集成用例 |
+
+### 16.2 验证记录
+
+- 定向单测：`-Dtest=DeliveryWorkflowRulesTest,DeliveryEventServiceTest,DeliveryProjectServiceTest,DeliveryMilestoneServiceTest` → `Tests run: 83, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS。
+- 全量非集成单测：`Tests run: 2425, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS（W03.4 为 2365，新增 60 例）。
+- 集成测试（Docker Desktop 29.8.2，`mysql:8.0.46` + `redis:8.10.3-alpine`）：`Tests run: 11, Failures: 0, Errors: 0, Skipped: 0`（124.8s）；新用例 `writesProjectMemberAndMilestoneEventsInBusinessTransaction` 校验创建/成员新增/角色变更/移除/里程碑事件字段与 JSON detail，且 409 过期版本与 400 非法标题不产生事件。
+- 已有隔离库 `cordys-studio` 升级：停旧 W03.3 后端 PID 20360 → `mvn -pl app -am install -DskipTests -DskipAntRunForJenkins` 重建 `app-main.jar` → 原配置重启 8081；日志 `Successfully applied 1 migration to schema cordys-studio, now at version v1.10.4.1 (execution time 00:00.167s)`；表数 172 → 177；`delivery_*` 八表与索引存在、`delivery_event` 0 行；W01.3 客户 `536482835935010816` 与附件 `536482827345076225` 仍在；`/health` 返回 401（应用正常响应）。
+- 未改动前端、未改动已发布迁移脚本；原版 `cordys-crm` 库未启动、未改动；隔离后端 8081 运行 W04.1 jar。
+
+### 16.3 下一步
+
+- W04.2：实现提交命令 `POST /delivery/revision/submit`（请求号与载荷校验、回执查询与同请求重放、项目行锁 → 权限 → 回执 → 状态/`expectedVersion` → 条件更新、插入 `delivery_revision`、`REVISION_SUBMITTED` 事件与 `delivery_receipt`）；先写服务层事务回滚测试；附件接入前只用测试夹具，不开放无附件提交入口。

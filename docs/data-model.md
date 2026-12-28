@@ -1,6 +1,6 @@
-# 数据模型（W03.4 定稿）
+# 数据模型（W03.4 定稿，W04.1 增补）
 
-> 范围：本文件随 W03.1 起持续维护，并在 W03.4 定稿 W03 阶段的数据模型、迁移与初始化记录。W03.1 落地 **项目、成员、里程碑** 三张表与 `DELIVERY:*` 权限标识；W03.2 落地创建/查询/成员/里程碑的服务层数据约定；W03.3 通过一次性初始化把「项目交付」内置详情标签补入已有组织；W04.1 再按 [requirements.md](./requirements.md) §6.1 增补版本、版本附件、决定、事件、回执五张表。所有表定义以 `backend/crm/src/main/resources/migration/` 下的 Flyway 脚本为准。
+> 范围：本文件随 W03.1 起持续维护，并在 W03.4 定稿 W03 阶段的数据模型、迁移与初始化记录。W03.1 落地 **项目、成员、里程碑** 三张表与 `DELIVERY:*` 权限标识；W03.2 落地创建/查询/成员/里程碑的服务层数据约定；W03.3 通过一次性初始化把「项目交付」内置详情标签补入已有组织；**W04.1** 按 [requirements.md](./requirements.md) §6.1 增补 **版本、版本附件、决定、事件、请求回执** 五张表（迁移 `1.10.4.1`）、状态迁移纯规则及创建/成员/里程碑事件回补。所有表定义以 `backend/crm/src/main/resources/migration/` 下的 Flyway 脚本为准。
 
 ## 1. 迁移序号核对（W03.1 开工前）
 
@@ -10,11 +10,13 @@
 | 已有样例库 `cordys-studio` | `cordys_crm_version` 当时最新 `1.10.2.2.1`，无 `1.10.3`；无 `delivery_*` 表 |
 | 原版库 `cordys-crm` | 最新 `1.10.2.2.1`，无 `1.10.3`（本阶段不启动该库后端、不改该库） |
 | 目录/代码中的 `1.10.3` | 未发现占用 |
-| 结论 | 选用未占用序号 **`1.10.3`**：`1.10.3.1`（DDL）、`1.10.3.2`（权限 DML）；W04.1 从 `1.10.4` 起 |
+| 结论 | 选用未占用序号 **`1.10.3`**：`1.10.3.1`（DDL）、`1.10.3.2`（权限 DML）；W04.1 起用 **`1.10.4`**（`1.10.4.1` 五表 DDL），W04.2 及以后从 `1.10.4` 之后的未占用序号继续 |
 
 命名沿用 Flyway 默认版本解析（下划线作为版本分段）：`V1.10.3_1__delivery_init.sql` → `1.10.3.1`，`V1.10.3_2__delivery_permission.sql` → `1.10.3.2`。**未修改任何已发布脚本**；两库均未出现过 `1.10.2` 之后的版本号。
 
 W03.4 复核（2026-12-28）：仓库迁移目录仍无 `1.10.3` 之后的脚本；集成测试在 Testcontainers 全新空库上由 Flyway 自动应用到 `1.10.3.2`，并断言三张交付表、`org_admin` 的 5 个 `DELIVERY:*` 权限与标签初始化键均存在（见 §10）。
+
+W04.1 核对（2026-12-28）：开工前隔离库 `cordys-studio` 最新版本为 `1.10.3.2`（表数 172），仓库迁移目录无 `1.10.4`；选用未占用的 **`1.10.4.1`** 新建五张表（§3.5–§3.9）。升级后隔离库表数 172 → **177**，版本记录 `1.10.4.1 | delivery revision | success=1`（§11）。
 
 ## 2. 新增迁移文件
 
@@ -22,8 +24,9 @@ W03.4 复核（2026-12-28）：仓库迁移目录仍无 `1.10.3` 之后的脚本
 | --- | --- | --- | --- |
 | `backend/crm/src/main/resources/migration/1.10.3/ddl/V1.10.3_1__delivery_init.sql` | `1.10.3.1` | `delivery_project`、`delivery_member`、`delivery_milestone` | 已有样例库升级（§5）；空库安装（§5、§10） |
 | `backend/crm/src/main/resources/migration/1.10.3/dml/V1.10.3_2__delivery_permission.sql` | `1.10.3.2` | 内置角色 `org_admin`、`sales_manager`、`sales_staff` 各授予 5 个 `DELIVERY:*` 权限位（共 15 行） | 已有样例库升级（§5）；空库安装与 `org_admin` 5 行断言（§10） |
+| `backend/crm/src/main/resources/migration/1.10.4/ddl/V1.10.4_1__delivery_revision.sql` | `1.10.4.1` | `delivery_revision`、`delivery_revision_file`、`delivery_decision`、`delivery_event`、`delivery_receipt` | 已有样例库升级（§5、§11）；空库安装与八表/索引断言（§10.1、§11） |
 
-## 3. 表定义（W03.1，W03.4 未变更）
+## 3. 表定义（W03.1 建 §3.1–§3.3；W04.1 增补 §3.5–§3.9）
 
 通用约定（全部沿用上游已发布表的类型与风格）：
 
@@ -71,8 +74,8 @@ W03.4 复核（2026-12-28）：仓库迁移目录仍无 `1.10.3` 之后的脚本
 | `title` | VARCHAR(100) | NOT NULL | 标题（服务层去空白校验非空、≤100） |
 | `criteria` | TEXT | NOT NULL | 验收标准（≤2000；首次提交时冻结到 `delivery_revision.criteria_snapshot`） |
 | `status` | VARCHAR(30) | NOT NULL DEFAULT `'OPEN'` | `OPEN` / `IN_REVIEW` / `CHANGES_REQUESTED` / `ACCEPTED` |
-| `current_revision_id` | VARCHAR(32) | NULL | 当前待审版本 ID；W03 阶段恒为 NULL，W04.1 建 `delivery_revision` 后写入 |
-| `accepted_revision_id` | VARCHAR(32) | NULL | 已通过版本 ID；同上，仅通过时写入 |
+| `current_revision_id` | VARCHAR(32) | NULL | 当前待审版本 ID；W03 阶段为 NULL，W04.1 已建 `delivery_revision`，由 W04.2 提交命令首次写入 |
+| `accepted_revision_id` | VARCHAR(32) | NULL | 已通过版本 ID；仅通过时写入 |
 | `revision_no` | INT | NOT NULL DEFAULT 0 | 已生成的最高版本序号（对外展示 V1、V2…；`OPEN` 时为 0） |
 | `lock_version` | INT | NOT NULL DEFAULT 0 | 并发锁版本；提交/退回/通过各 +1 |
 | `organization_id` | VARCHAR(32) | NOT NULL | 组织 ID |
@@ -81,7 +84,7 @@ W03.4 复核（2026-12-28）：仓库迁移目录仍无 `1.10.3` 之后的脚本
 
 索引：`idx_org_project_status(organization_id, project_id, status)`（按项目列里程碑、统计已通过数、归档前检查是否存在未通过里程碑）。
 
-> `current_revision_id` / `accepted_revision_id` 在 W03.1 先建为可空列（无物理外键），避免 W04.1 再 `ALTER TABLE`；在版本表落地前，服务层不得写入非空值。W03.4 集成测试中仅以夹具写入里程碑 `status` 验证列表计数子查询，不通过修改数据库推进业务状态。
+> `current_revision_id` / `accepted_revision_id` 在 W03.1 先建为可空列（无物理外键），W04.1 建 `delivery_revision` 后仍由服务层按组织+父子关系核对，不补物理外键；首次写入在 W04.2 提交命令（`current_revision_id`）与 W05.1 通过命令（`accepted_revision_id`）。W03.4 集成测试中仅以夹具写入里程碑 `status` 验证列表计数子查询，不通过修改数据库推进业务状态。
 
 ### 3.4 与 `requirements.md` §6.1 的差异
 
@@ -89,9 +92,88 @@ W03.4 复核（2026-12-28）：仓库迁移目录仍无 `1.10.3` 之后的脚本
 | --- | --- | --- | --- |
 | `delivery_member.idx_org_project` | 列出 | 未建 | `uk_org_project_user` 的最左前缀 `(organization_id, project_id)` 已覆盖按项目查询，避免冗余索引 |
 | `delivery_milestone.idx_org_project` | 列出 | 未建 | `idx_org_project_status` 的最左前缀 `(organization_id, project_id)` 已覆盖 |
-| 表范围 | 8 张 | W03 阶段 3 张 | 按执行手册：W03.1 只建项目/成员/里程碑，版本/附件/决定/事件/回执在 W04.1 建 |
+| `delivery_revision.idx_org_milestone` | 列出 | 未建 | `uk_org_milestone_revision` 的最左前缀 `(organization_id, milestone_id)` 已覆盖按里程碑查询（W04.1 核对） |
+| `delivery_decision` 的 `REJECT reason` CHECK | 可选 | 未建 | 由服务层校验 `REJECT` 原因必填（≤500），与既有表风格一致，不建物理 CHECK |
+| 不可变表审计列 | 可只保留 `create_time/create_user` | 保留四列 | `delivery_revision/revision_file/decision/event/receipt` 统一沿用 `create_time/update_time/create_user/update_user`，与 `BaseModel` 映射一致；写入后不提供更新接口 |
+| 表范围 | 8 张 | W03 阶段 3 张，**W04.1 起 8 张** | 按执行手册：W03.1 只建项目/成员/里程碑，W04.1 建版本/版本附件/决定/事件/回执 |
 
-`requirements.md` §6.1 对应两行已同步注明。
+`requirements.md` §6.1 对应行已同步注明（成员/里程碑/版本三处索引说明）。
+
+### 3.5 `delivery_revision`（交付版本，W04.1）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+| --- | --- | --- | --- |
+| `id` | VARCHAR(32) | PK | 版本 ID |
+| `milestone_id` | VARCHAR(32) | NOT NULL | 所属里程碑 ID（同组织） |
+| `revision_no` | INT | NOT NULL | 业务版本序号 V1、V2…（首次提交为 1，按里程碑递增） |
+| `summary` | VARCHAR(1000) | NOT NULL | 提交说明（服务层去空白非空、≤1000） |
+| `criteria_snapshot` | TEXT | NOT NULL | 首次提交冻结的验收标准快照；后续版本沿用同一冻结值 |
+| `submitted_by` | VARCHAR(32) | NOT NULL | 提交人 ID（交付成员 `DELIVERER`） |
+| `submitted_at` | BIGINT | NOT NULL | 提交时间（毫秒时间戳） |
+| `organization_id` / `create_time` / `update_time` / `create_user` / `update_user` | 同通用约定 | NOT NULL | 组织与审计列 |
+
+约束：`UNIQUE KEY uk_org_milestone_revision(organization_id, milestone_id, revision_no)` —— 同一里程碑版本序号唯一，也用于按里程碑读取版本；版本行创建后不更新、不删除，不提供重挂旧资源 ID 的接口。
+
+### 3.6 `delivery_revision_file`（版本附件，W04.1）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+| --- | --- | --- | --- |
+| `id` | VARCHAR(32) | PK | 版本附件行 ID |
+| `revision_id` | VARCHAR(32) | NOT NULL | 所属版本 ID |
+| `attachment_id` | VARCHAR(32) | NOT NULL | 正式附件 ID（`sys_attachment.id`，该行 `resource_id = revision_id`、同组织） |
+| `source_temp_id` | VARCHAR(32) | NOT NULL | 来源临时文件 ID（临时上传由 `IDGenerator.nextStr()` 生成） |
+| `file_name` | VARCHAR(255) | NOT NULL | 文件名（对应 `sys_attachment.name` 长度） |
+| `size` | BIGINT | NOT NULL | 文件大小（字节） |
+| `sha256` | CHAR(64) | NOT NULL | 文件 SHA-256（内容核对与残留/重复提交对账） |
+| `organization_id` / `create_time` / `update_time` / `create_user` / `update_user` | 同通用约定 | NOT NULL | 组织与审计列 |
+
+约束：`UNIQUE KEY uk_attachment_id(attachment_id)`（一个正式附件只属于一个版本）、`UNIQUE KEY uk_source_temp_id(source_temp_id)`（临时文件不可跨版本/跨资源复用）、`KEY idx_org_revision(organization_id, revision_id)`（按版本读取附件清单）。版本附件创建后不可修改、删除、替换或重挂；不向交付资源调用 `processTemp`。
+
+### 3.7 `delivery_decision`（验收决定，W04.1）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+| --- | --- | --- | --- |
+| `id` | VARCHAR(32) | PK | 决定 ID |
+| `revision_id` | VARCHAR(32) | NOT NULL | 被决定的版本 ID |
+| `result` | VARCHAR(20) | NOT NULL | `APPROVE`（通过）/ `REJECT`（退回） |
+| `reason` | VARCHAR(500) | NULL | 退回原因（`REJECT` 必填、去空白非空）或通过备注（可选） |
+| `reviewer_id` | VARCHAR(32) | NOT NULL | 验收人 ID（项目 `REVIEWER`，且 ≠ 该版本 `submitted_by`） |
+| `decided_at` | BIGINT | NOT NULL | 决定时间（毫秒时间戳） |
+| `organization_id` / `create_time` / `update_time` / `create_user` / `update_user` | 同通用约定 | NOT NULL | 组织与审计列 |
+
+约束：`UNIQUE KEY uk_org_revision(organization_id, revision_id)` —— **每版最多一个决定**（首个有效决定生效）；决定写入即事实，无修改/撤销/删除接口；`REJECT` 原因必填由服务层校验（未建物理 CHECK，见 §3.4）。
+
+### 3.8 `delivery_event`（交付事件，W04.1）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+| --- | --- | --- | --- |
+| `id` | VARCHAR(32) | PK | 事件 ID |
+| `project_id` | VARCHAR(32) | NOT NULL | 所属项目 ID |
+| `milestone_id` | VARCHAR(32) | NULL | 关联里程碑 ID（项目/成员事件为 NULL） |
+| `revision_id` | VARCHAR(32) | NULL | 关联版本 ID（提交/验收事件填写） |
+| `actor_id` | VARCHAR(32) | NOT NULL | 操作人 ID（同时写入创建人/更新人） |
+| `action` | VARCHAR(40) | NOT NULL | 事件动作，取值见 requirements §6.3（10 个枚举） |
+| `before_state` | VARCHAR(30) | NULL | 变更前项目或里程碑状态（创建/成员事件为 NULL） |
+| `after_state` | VARCHAR(30) | NULL | 变更后项目或里程碑状态 |
+| `request_id` | VARCHAR(64) | NULL | 客户端请求号（仅提交/验收命令填写） |
+| `detail` | TEXT | NULL | JSON 摘要（成员新增/移除：`{"userId","role"}`；角色变更：`{"userId","fromRole","toRole"}`） |
+| `organization_id` / `create_time` / `update_time` / `create_user` / `update_user` | 同通用约定 | NOT NULL | 组织与审计列 |
+
+索引：`idx_org_project_time(organization_id, project_id, create_time, id)`（项目时间线按时间倒序）。成功事件与业务写同事务提交，失败回滚不留下成功事件。
+
+### 3.9 `delivery_receipt`（请求回执，W04.1）
+
+| 列 | 类型 | 约束 / 默认 | 说明 |
+| --- | --- | --- | --- |
+| `id` | VARCHAR(32) | PK | 回执行 ID |
+| `actor_id` | VARCHAR(32) | NOT NULL | 操作人 ID |
+| `command` | VARCHAR(30) | NOT NULL | `SUBMIT_REVISION`（提交版本）/ `ADD_DECISION`（验收） |
+| `request_id` | VARCHAR(64) | NOT NULL | 客户端请求号（8–64 位 `[A-Za-z0-9_-]`） |
+| `payload_hash` | CHAR(64) | NOT NULL | 规范化载荷 SHA-256（同键同载荷回放、异载荷 409 请求号复用） |
+| `result_ref` | VARCHAR(32) | NOT NULL | 结果引用（提交=版本 ID，验收=决定 ID） |
+| `organization_id` / `create_time` / `update_time` / `create_user` / `update_user` | 同通用约定 | NOT NULL | 组织与审计列 |
+
+约束：`UNIQUE KEY uk_org_actor_command_request(organization_id, actor_id, command, request_id)` —— 同一用户同一命令同一请求号只写一行回执；只保存载荷哈希与结果引用，不保存敏感响应体。W04.1 只建表与结构，回执读写与重放校验在 W04.2/W05.1 落地。
 
 ## 4. 权限标识与默认授权
 
@@ -116,16 +198,19 @@ W03.4 复核（2026-12-28）：仓库迁移目录仍无 `1.10.3` 之后的脚本
 | 全新空库 `cordys-studio-empty-w031`（临时验证库，验证后已删除） | 建 utf8mb4 空库，以临时配置在 `--server.port=8082` 启动新 jar | Flyway 从空库应用 **171 个迁移**，完成于 `1.10.3.2`（8.629s）；表数 **172**；3 个内置角色各 5 条 `DELIVERY:*`；服务正常监听 8082；验证后停止进程并删除临时库与临时配置（保留日志 `D:/cordys-studio-data/logs/backend-empty-w031.log`） |
 | 原版库 `cordys-crm` | 本阶段未启动、未迁移 | 保持 `1.10.2.2.1`，未被改动 |
 | 权限接口 | `GET /role/permission/setting` 与 `GET /role/get/org_admin`（admin 登录，直连 8081） | 权限定义 14 个一级组，新增「项目交付」组及 5 个中文权限名；`org_admin` 的 `DELIVERY` 组 `enable=true`、5 个权限均为 `enable=true` |
-| 空库安装（W03.4 集成测试） | `DeliveryProjectControllerTests#freshDatabaseAppliesDeliveryMigrationsAndDetailTabInit`，Testcontainers `mysql:8.0.46` + `redis:8.10.3-alpine` 全新实例 | Flyway 应用到 `1.10.3.2`；`delivery_project/member/milestone` 三表存在；`org_admin` 有 5 条 `DELIVERY:*`；`sys_parameter` 存在 `init.delivery.detail.tab=done` |
+| 空库安装（W03.4 集成测试） | `DeliveryProjectControllerTests#freshDatabaseAppliesDeliveryMigrationsAndDetailTabInit`，Testcontainers `mysql:8.0.46` + `redis:8.10.3-alpine` 全新实例 | W03.4 时 Flyway 应用到 `1.10.3.2`、三表存在、`org_admin` 5 条 `DELIVERY:*`、`sys_parameter` 存在 `init.delivery.detail.tab=done`；W04.1 复跑更新为应用到 **`1.10.4.1`**、八张交付表与 7 个命名索引存在（§11） |
+| 已有样例库 `cordys-studio` 升级到 `1.10.4.1`（W04.1，2026-12-28 17:15） | 停旧后端 → 重建 `app-main.jar` → 以同一隔离配置重启 8081 | Flyway 自动应用 `1.10.4.1 delivery revision`（0.167s）；表数 172 → **177**；`delivery_revision/revision_file/decision/event/receipt` 五表与唯一/普通索引存在；`delivery_event` 0 行；W01.3 客户 `536482835935010816` 与附件 `536482827345076225` 仍在；`/health` 返回 401（应用正常响应） |
 
-## 6. 后续约束（给 W04.1）
+## 6. 后续约束（W04.2 起）
 
 1. W03.2 服务层写 `delivery_project` / `delivery_member` / `delivery_milestone` 时必须显式写 `organization_id` 与四个审计字段；`id` 用 `IDGenerator.nextStr()`。
 2. 里程碑创建时 `status='OPEN'`、`revision_no=0`、`lock_version=0`、`current_revision_id`/`accepted_revision_id` 为 `NULL`；提交前不可写版本列。
 3. 成员全量替换在项目行锁（`delivery_project` `SELECT … FOR UPDATE`）内完成，`lock_version` 条件更新；`uk_org_project_user` 兜底。
-4. W04.1 新建 `delivery_revision` 等 5 张表时使用下一未占用序号 `1.10.4`；届时以 `current_revision_id`/`accepted_revision_id` 关联版本，不补物理外键。
+4. W04.1 已按 `1.10.4.1` 新建 `delivery_revision` 等 5 张表，以 `current_revision_id`/`accepted_revision_id` 关联版本、不补物理外键；W04.2 提交命令首次写入 `current_revision_id` 并条件更新 `status/revision_no/lock_version`。
 5. 权限位变更只影响角色配置；不要在前端用 `DELIVERY:*` 代替项目角色判断，最终判权统一在 `DeliveryAccessService`。
-6. `delivery_event` 建表后，在创建项目、成员替换、里程碑新增的事务内补写成功事件，并回补 W03.2 已约定的事件动作（`PROJECT_CREATED`、`MEMBER_*`、`MILESTONE_CREATED`）。
+6. W04.1 已通过 `DeliveryEventService` 回补 `PROJECT_CREATED`、`MEMBER_ADDED`/`MEMBER_REMOVED`/`MEMBER_ROLE_CHANGED`、`MILESTONE_CREATED`（与业务写同事务）；W04.2/W05.1 在提交/验收/归档事务内继续写 `REVISION_SUBMITTED`、`DECISION_REJECTED`/`DECISION_APPROVED`、`PROJECT_ARCHIVED`，并在 `request_id` 列写请求号。
+7. 状态迁移统一调用 `DeliveryWorkflowRules`（`transition`/`requireExpectedVersion`/`requireMilestoneEditable`/`requireArchivable`/`requireNotSelfReview`），不要在服务层散落状态字符串判断；首次提交用 `resolveCriteriaSnapshot(0, criteria, null)` 取得冻结值，后续版本必须传入上一版本 `criteria_snapshot` 并沿用同一值。
+8. `delivery_revision`、`delivery_revision_file`、`delivery_decision`、`delivery_receipt`、`delivery_event` 为事实记录，不提供更新/删除接口；只有 `delivery_project` 与 `delivery_milestone` 通过条件更新迁移状态与锁版本。
 
 ## 7. W03.2 服务层落地约定（2026-12-28）
 
@@ -184,7 +269,7 @@ W03.4 复核（2026-12-28）：仓库迁移目录仍无 `1.10.3` 之后的脚本
 SELECT installed_rank, version, description, success
 FROM cordys_crm_version ORDER BY installed_rank DESC LIMIT 5;
 
--- 交付三表与索引
+-- 交付表（W04.1 后为八张：project/member/milestone/revision/revision_file/decision/event/receipt）
 SELECT table_name FROM information_schema.tables
 WHERE table_schema = DATABASE() AND table_name LIKE 'delivery\_%';
 
@@ -240,3 +325,30 @@ WHERE param_key IN ('init.form.detail.tabs', 'init.delivery.detail.tab');
 | `w03_03_project_created.png` | **首张前后端联调主截图**：创建「星河社团-招新海报」成功，列表显示负责人 Administrator、`0 / 0`、进行中、更新时间 |
 | `w03_04_after_reload.png` | 页面刷新后重新从数据库读出同一项目 |
 | `w03_05_nonmember_empty.png` | 临时非成员（客户可读但未加入项目）看到「共 0 个项目 / 暂无交付项目」，无项目名称泄漏 |
+
+## 11. W04.1 版本/事件/回执结构与状态规则落地（2026-12-28）
+
+### 11.1 落地内容
+
+| 范围 | 落地方式 |
+| --- | --- |
+| 迁移 `1.10.4.1` | `migration/1.10.4/ddl/V1.10.4_1__delivery_revision.sql` 建 `delivery_revision`、`delivery_revision_file`、`delivery_decision`、`delivery_event`、`delivery_receipt`；唯一索引 5 个（`uk_org_milestone_revision`、`uk_attachment_id`、`uk_source_temp_id`、`uk_org_revision`、`uk_org_actor_command_request`）与普通索引 2 个（`idx_org_revision`、`idx_org_project_time`） |
+| 领域对象 | `crm/delivery/domain` 新增 `DeliveryRevision`、`DeliveryRevisionFile`、`DeliveryDecision`、`DeliveryEvent`、`DeliveryReceipt`，走 `BaseMapper` 动态注入，不新增 XML |
+| 常量与枚举 | `DeliveryEventAction`（10 个动作）、`DeliveryDecisionResult`（APPROVE/REJECT）、`DeliveryReceiptCommand`（SUBMIT_REVISION/ADD_DECISION）、`DeliveryMilestoneCommand`（SUBMIT/REJECT/APPROVE）；`DeliveryConstants` 增加 `REVISION_SUMMARY_MAX_LENGTH=1000`、`DECISION_REASON_MAX_LENGTH=500`、`REQUEST_ID_MIN/MAX_LENGTH=8/64` |
+| 工作流规则 | `DeliveryWorkflowRules`：`transition` 状态迁移矩阵、`requireExpectedVersion`、`requireMilestoneEditable`、`resolveCriteriaSnapshot`（首次提交冻结、后续沿用）、`nextRevisionNo`、`requireArchivable`、`requireNotSelfReview`；统一抛带 400/403/409 与国际化键的业务异常 |
+| 事件回补 | `DeliveryEventService`（REQUIRED 事务，与业务写同事务）：`recordProjectCreated`、`recordMilestoneCreated`、`recordMemberChanges`（按成员差异逐条写 `MEMBER_ADDED/MEMBER_REMOVED/MEMBER_ROLE_CHANGED`，`detail` 为 JSON）；`DeliveryProjectService#addProject/saveMembers` 与 `DeliveryMilestoneService#addMilestone` 已接入 |
+| 新增文案 | 中英文各新增 `delivery.conflict.revision_changed`、`delivery.conflict.milestone_closed`、`delivery.conflict.milestones_pending`、`delivery.self_review.forbidden`；`DeliveryErrors.selfReviewForbidden()` |
+| 表结构差异 | 见 §3.4：未建冗余 `idx_org_milestone`、未建可选 CHECK、不可变表保留四个审计列 |
+
+### 11.2 验证记录
+
+- 定向单测（工作流规则 + 事件服务 + 既有交付服务）：`DeliveryWorkflowRulesTest` 55 例（状态迁移矩阵 17 例、`expectedVersion` 5 例、首次提交冻结/后续沿用与缺失快照 10 例、版本序号 5 例、编辑限制 7 例、归档条件 9 例、空参数与自验禁止各 1 例）、`DeliveryEventServiceTest` 5 例、`DeliveryProjectServiceTest` 18 例、`DeliveryMilestoneServiceTest` 5 例 → 合计 `Tests run: 83, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS。
+- 全量非集成单测：`Tests run: 2425, Failures: 0, Errors: 0, Skipped: 0`（较 W03.4 的 2365 增加 60 例，无回归），BUILD SUCCESS。
+- 定向集成测试：`DeliveryProjectControllerTests` 11 例（新增 `writesProjectMemberAndMilestoneEventsInBusinessTransaction`）→ `Tests run: 11, Failures: 0, Errors: 0, Skipped: 0`（124.8s）；全新库 Flyway 应用到 `1.10.4.1`、八表与 7 个索引断言通过；事件用例覆盖项目创建/成员新增/角色变更/移除/里程碑创建事件字段与 JSON detail，并验证过期版本 409 与非法里程碑标题 400 均不写事件。
+- 已有隔离库升级：8081 重启日志 `Successfully applied 1 migration to schema cordys-studio, now at version v1.10.4.1 (execution time 00:00.167s)`；表数 172 → 177；`delivery_event` 0 行；W01.3 客户与附件仍在。
+- 未改动前端、未改动已发布迁移脚本；原版库 `cordys-crm` 未启动、未改动。
+
+### 11.3 下一步（W04.2）
+
+- 实现提交命令 `POST /delivery/revision/submit`：请求号与载荷校验、回执查询/同请求重放、项目行锁 → 权限 → 回执 → 状态校验 → `expectedVersion` 与 `revision_no` 条件更新、插入 `delivery_revision`、事件 `REVISION_SUBMITTED` 与 `delivery_receipt`（`SUBMIT_REVISION`）；附件接入前只用测试夹具，不开放无附件提交入口；先写服务层事务回滚测试。
+- 附件临时上传/转正与独立附件绑定在 W04.3，Web 首次提交在 W04.4。

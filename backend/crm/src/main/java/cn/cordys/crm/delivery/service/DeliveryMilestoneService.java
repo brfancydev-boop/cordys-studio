@@ -17,7 +17,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 交付里程碑服务。W03.2 仅提供新增里程碑；版本与状态迁移在后续周次实现。
+ * 交付里程碑服务。当前提供新增里程碑并在同一事务内写创建事件；提交/验收等状态迁移命令在后续任务实现。
  */
 @Service
 @Transactional(rollbackFor = Exception.class)
@@ -29,6 +29,8 @@ public class DeliveryMilestoneService {
     private ExtDeliveryProjectMapper extProjectMapper;
     @Resource
     private DeliveryAccessService accessService;
+    @Resource
+    private DeliveryEventService eventService;
 
     /**
      * 在 ACTIVE 项目下新增里程碑。
@@ -64,7 +66,7 @@ public class DeliveryMilestoneService {
         milestone.setTitle(title);
         milestone.setCriteria(criteria);
         milestone.setStatus(DeliveryMilestoneStatus.OPEN.name());
-        // 版本表在 W04.1 建立前，版本列保持空值，不得写入非空值
+        // 新建时版本列保持空值，仅提交命令（W04.2）生成版本后写入当前版本/已通过版本
         milestone.setCurrentRevisionId(null);
         milestone.setAcceptedRevisionId(null);
         milestone.setRevisionNo(0);
@@ -75,6 +77,7 @@ public class DeliveryMilestoneService {
         milestone.setCreateUser(userId);
         milestone.setUpdateUser(userId);
         milestoneMapper.insert(milestone);
+        eventService.recordMilestoneCreated(orgId, projectId, milestone.getId(), userId, now);
 
         DeliveryMilestoneAddResponse response = new DeliveryMilestoneAddResponse();
         response.setId(milestone.getId());

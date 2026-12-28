@@ -20,6 +20,26 @@ public final class DeliveryConstants {
      */
     public static final int MILESTONE_CRITERIA_MAX_LENGTH = 2000;
 
+    /**
+     * 版本提交说明最大长度，对应 {@code delivery_revision.summary VARCHAR(1000)}
+     */
+    public static final int REVISION_SUMMARY_MAX_LENGTH = 1000;
+
+    /**
+     * 验收决定原因最大长度，对应 {@code delivery_decision.reason VARCHAR(500)}
+     */
+    public static final int DECISION_REASON_MAX_LENGTH = 500;
+
+    /**
+     * 请求号最小长度（{@code delivery_receipt.request_id}，仅允许字母、数字、下划线与连字符）
+     */
+    public static final int REQUEST_ID_MIN_LENGTH = 8;
+
+    /**
+     * 请求号最大长度
+     */
+    public static final int REQUEST_ID_MAX_LENGTH = 64;
+
     private DeliveryConstants() {
     }
 }

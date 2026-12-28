@@ -11,13 +11,16 @@ import cn.cordys.common.util.JSON;
 import cn.cordys.crm.approval.constants.ApprovalStatus;
 import cn.cordys.crm.base.BaseTest;
 import cn.cordys.crm.customer.domain.Customer;
+import cn.cordys.crm.delivery.constants.DeliveryEventAction;
 import cn.cordys.crm.delivery.constants.DeliveryMemberRole;
 import cn.cordys.crm.delivery.constants.DeliveryMilestoneStatus;
 import cn.cordys.crm.delivery.constants.DeliveryProjectStatus;
+import cn.cordys.crm.delivery.domain.DeliveryEvent;
 import cn.cordys.crm.delivery.domain.DeliveryMember;
 import cn.cordys.crm.delivery.domain.DeliveryMilestone;
 import cn.cordys.crm.delivery.domain.DeliveryProject;
 import cn.cordys.crm.delivery.dto.response.DeliveryMemberSaveResponse;
+import cn.cordys.crm.delivery.dto.response.DeliveryMilestoneAddResponse;
 import cn.cordys.crm.delivery.dto.response.DeliveryProjectAddResponse;
 import cn.cordys.crm.delivery.dto.response.DeliveryProjectListResponse;
 import cn.cordys.crm.system.domain.OrganizationUser;
@@ -55,6 +58,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -91,6 +95,8 @@ class DeliveryProjectControllerTests extends BaseTest {
     @Resource
     private BaseMapper<DeliveryMilestone> milestoneMapper;
     @Resource
+    private BaseMapper<DeliveryEvent> eventMapper;
+    @Resource
     private BaseMapper<User> userMapper;
     @Resource
     private BaseMapper<Role> roleMapper;
@@ -110,6 +116,9 @@ class DeliveryProjectControllerTests extends BaseTest {
     @AfterEach
     void cleanUpTestData() {
         for (String projectId : projectIds) {
+            DeliveryEvent eventExample = new DeliveryEvent();
+            eventExample.setProjectId(projectId);
+            eventMapper.delete(eventExample);
             DeliveryMember memberExample = new DeliveryMember();
             memberExample.setProjectId(projectId);
             memberMapper.delete(memberExample);
@@ -160,9 +169,125 @@ class DeliveryProjectControllerTests extends BaseTest {
 
         Integer tableCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(1) FROM information_schema.tables WHERE table_schema = DATABASE() "
-                        + "AND table_name IN (?,?,?)",
-                Integer.class, "delivery_project", "delivery_member", "delivery_milestone");
-        assertEquals(3, tableCount);
+                        + "AND table_name IN (?,?,?,?,?,?,?,?)",
+                Integer.class, "delivery_project", "delivery_member", "delivery_milestone",
+                "delivery_revision", "delivery_revision_file", "delivery_decision",
+                "delivery_event", "delivery_receipt");
+        assertEquals(8, tableCount);
+
+        Integer migrationCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(1) FROM cordys_crm_version WHERE version = ? AND success = 1",
+                Integer.class, "1.10.4.1");
+        assertEquals(1, migrationCount);
+
+        Integer indexCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics "
+                        + "WHERE table_schema = DATABASE() AND index_name IN (?,?,?,?,?,?,?)",
+                Integer.class, "uk_org_milestone_revision", "uk_attachment_id", "uk_source_temp_id",
+                "idx_org_revision", "uk_org_revision", "idx_org_project_time",
+                "uk_org_actor_command_request");
+        assertEquals(7, indexCount);
+    }
+
+    @Test
+    void writesProjectMemberAndMilestoneEventsInBusinessTransaction() throws Exception {
+        Customer customer = insertCustomer(InternalUser.ADMIN.getValue(), false, DEFAULT_ORGANIZATION_ID);
+        DeliveryProjectAddResponse project = createProjectAs(adminAuthInfo, customer.getId(), "招新海报");
+        TestUser member = createUser("交付-事件成员乙");
+        TestUser reviewer = createUser("交付-事件验收人丙");
+        for (TestUser user : List.of(member, reviewer)) {
+            grant(user, PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        }
+
+        List<DeliveryEvent> events = eventsOf(project.getId());
+        assertEquals(1, events.size());
+        DeliveryEvent created = events.get(0);
+        assertEquals(DeliveryEventAction.PROJECT_CREATED.name(), created.getAction());
+        assertEquals(InternalUser.ADMIN.getValue(), created.getActorId());
+        assertNull(created.getBeforeState());
+        assertEquals(DeliveryProjectStatus.ACTIVE.name(), created.getAfterState());
+        assertNull(created.getMilestoneId());
+        assertNull(created.getRevisionId());
+        assertNull(created.getRequestId());
+        assertNull(created.getDetail());
+        assertEquals(DEFAULT_ORGANIZATION_ID, created.getOrganizationId());
+        assertEquals(InternalUser.ADMIN.getValue(), created.getCreateUser());
+        assertEquals(InternalUser.ADMIN.getValue(), created.getUpdateUser());
+        assertEquals(projectMapper.selectByPrimaryKey(project.getId()).getCreateTime(), created.getCreateTime());
+
+        postAs(adminAuthInfo, MEMBERS, membersBody(project.getId(), 0,
+                List.of(member(member.userId(), DeliveryMemberRole.DELIVERER.name()),
+                        member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name()))))
+                .andExpect(status().isOk());
+        events = eventsOf(project.getId());
+        assertEquals(3, events.size());
+        List<DeliveryEvent> addedEvents = events.stream()
+                .filter(event -> DeliveryEventAction.MEMBER_ADDED.name().equals(event.getAction()))
+                .toList();
+        assertEquals(2, addedEvents.size());
+        assertEquals(Set.of(
+                "{\"userId\":\"" + member.userId() + "\",\"role\":\"DELIVERER\"}",
+                "{\"userId\":\"" + reviewer.userId() + "\",\"role\":\"REVIEWER\"}"),
+                addedEvents.stream().map(DeliveryEvent::getDetail).collect(Collectors.toSet()));
+        addedEvents.forEach(event -> {
+            assertNull(event.getBeforeState());
+            assertNull(event.getAfterState());
+            assertNull(event.getMilestoneId());
+            assertNull(event.getRequestId());
+            assertEquals(InternalUser.ADMIN.getValue(), event.getActorId());
+            assertEquals(DEFAULT_ORGANIZATION_ID, event.getOrganizationId());
+        });
+
+        postAs(adminAuthInfo, MEMBERS, membersBody(project.getId(), 1,
+                List.of(member(member.userId(), DeliveryMemberRole.REVIEWER.name()),
+                        member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name()))))
+                .andExpect(status().isOk());
+        events = eventsOf(project.getId());
+        assertEquals(4, events.size());
+        DeliveryEvent roleChanged = events.stream()
+                .filter(event -> DeliveryEventAction.MEMBER_ROLE_CHANGED.name().equals(event.getAction()))
+                .findFirst().orElseThrow();
+        assertEquals("{\"userId\":\"" + member.userId() + "\",\"fromRole\":\"DELIVERER\",\"toRole\":\"REVIEWER\"}",
+                roleChanged.getDetail());
+
+        // 失败命令不写事件：过期锁版本与非法里程碑标题均不留下成功事件
+        expectError(postAs(adminAuthInfo, MEMBERS, membersBody(project.getId(), 1, List.of())),
+                409, CrmHttpResultCode.CONFLICT, MESSAGE_VERSION_STALE);
+        expectError(postAs(adminAuthInfo, "/delivery/milestone/add",
+                milestoneAddBody(project.getId(), "   ", "验收标准")),
+                400, CrmHttpResultCode.VALIDATE_FAILED, "里程碑标题不能为空");
+        assertEquals(4, eventsOf(project.getId()).size());
+
+        MvcResult milestoneResult = postAs(adminAuthInfo, "/delivery/milestone/add",
+                milestoneAddBody(project.getId(), "  招新海报 V1  ", "  日期与报名页一致、二维码可读  "))
+                .andExpect(status().isOk())
+                .andReturn();
+        DeliveryMilestoneAddResponse milestone = getResultData(milestoneResult, DeliveryMilestoneAddResponse.class);
+        events = eventsOf(project.getId());
+        assertEquals(5, events.size());
+        DeliveryEvent milestoneCreated = events.stream()
+                .filter(event -> DeliveryEventAction.MILESTONE_CREATED.name().equals(event.getAction()))
+                .findFirst().orElseThrow();
+        assertEquals(milestone.getId(), milestoneCreated.getMilestoneId());
+        assertEquals(project.getId(), milestoneCreated.getProjectId());
+        assertNull(milestoneCreated.getBeforeState());
+        assertEquals(DeliveryMilestoneStatus.OPEN.name(), milestoneCreated.getAfterState());
+        assertEquals(InternalUser.ADMIN.getValue(), milestoneCreated.getActorId());
+        assertEquals(milestoneMapper.selectByPrimaryKey(milestone.getId()).getCreateTime(),
+                milestoneCreated.getCreateTime());
+
+        postAs(adminAuthInfo, MEMBERS, membersBody(project.getId(), 2, List.of()))
+                .andExpect(status().isOk());
+        events = eventsOf(project.getId());
+        assertEquals(7, events.size());
+        List<DeliveryEvent> removedEvents = events.stream()
+                .filter(event -> DeliveryEventAction.MEMBER_REMOVED.name().equals(event.getAction()))
+                .toList();
+        assertEquals(2, removedEvents.size());
+        assertEquals(Set.of(
+                "{\"userId\":\"" + member.userId() + "\",\"role\":\"REVIEWER\"}",
+                "{\"userId\":\"" + reviewer.userId() + "\",\"role\":\"REVIEWER\"}"),
+                removedEvents.stream().map(DeliveryEvent::getDetail).collect(Collectors.toSet()));
     }
 
     @Test
@@ -655,6 +780,12 @@ class DeliveryProjectControllerTests extends BaseTest {
         return memberMapper.select(example);
     }
 
+    private List<DeliveryEvent> eventsOf(String projectId) {
+        DeliveryEvent example = new DeliveryEvent();
+        example.setProjectId(projectId);
+        return eventMapper.select(example);
+    }
+
     private TestUser createUser(String name) throws Exception {
         String userId = IDGenerator.nextStr();
         String roleId = IDGenerator.nextStr();
@@ -740,6 +871,14 @@ class DeliveryProjectControllerTests extends BaseTest {
         Map<String, Object> body = new HashMap<>();
         body.put("customerId", customerId);
         body.put("name", name);
+        return body;
+    }
+
+    private Map<String, Object> milestoneAddBody(String projectId, String title, String criteria) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("projectId", projectId);
+        body.put("title", title);
+        body.put("criteria", criteria);
         return body;
     }
 

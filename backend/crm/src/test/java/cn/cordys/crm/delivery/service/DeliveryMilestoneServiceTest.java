@@ -43,6 +43,7 @@ class DeliveryMilestoneServiceTest {
     private final BaseMapper<DeliveryMilestone> milestoneMapper = mock(BaseMapper.class);
     private final ExtDeliveryProjectMapper extProjectMapper = mock(ExtDeliveryProjectMapper.class);
     private final DeliveryAccessService accessService = mock(DeliveryAccessService.class);
+    private final DeliveryEventService eventService = mock(DeliveryEventService.class);
     private MockedStatic<Translator> translator;
     private MockedStatic<IDGenerator> idGenerator;
 
@@ -51,6 +52,7 @@ class DeliveryMilestoneServiceTest {
         ReflectionTestUtils.setField(service, "milestoneMapper", milestoneMapper);
         ReflectionTestUtils.setField(service, "extProjectMapper", extProjectMapper);
         ReflectionTestUtils.setField(service, "accessService", accessService);
+        ReflectionTestUtils.setField(service, "eventService", eventService);
         translator = mockStatic(Translator.class);
         translator.when(() -> Translator.get(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
         idGenerator = mockStatic(IDGenerator.class);
@@ -97,6 +99,7 @@ class DeliveryMilestoneServiceTest {
         assertEquals("owner", saved.getUpdateUser());
         assertNotNull(saved.getCreateTime());
         assertEquals(saved.getCreateTime(), saved.getUpdateTime());
+        verify(eventService).recordMilestoneCreated("org", "proj-1", "ms-1", "owner", saved.getCreateTime());
     }
 
     @Test
@@ -109,7 +112,7 @@ class DeliveryMilestoneServiceTest {
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.milestone_title_too_long");
         assertError(() -> service.addMilestone(request("招新海报", "x".repeat(2001)), "owner", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.criteria_too_long");
-        verifyNoInteractions(extProjectMapper, accessService, milestoneMapper);
+        verifyNoInteractions(extProjectMapper, accessService, milestoneMapper, eventService);
     }
 
     @Test
@@ -119,7 +122,7 @@ class DeliveryMilestoneServiceTest {
 
         assertError(() -> service.addMilestone(request, "owner", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.project_required");
-        verifyNoInteractions(extProjectMapper, accessService, milestoneMapper);
+        verifyNoInteractions(extProjectMapper, accessService, milestoneMapper, eventService);
     }
 
     @Test
@@ -133,6 +136,7 @@ class DeliveryMilestoneServiceTest {
         assertError(() -> service.addMilestone(request("招新海报", "日期一致"), "owner", "org"),
                 CrmHttpResultCode.CONFLICT, "delivery.conflict.project_closed");
         verify(milestoneMapper, never()).insert(any(DeliveryMilestone.class));
+        verifyNoInteractions(eventService);
     }
 
     @Test
@@ -145,7 +149,7 @@ class DeliveryMilestoneServiceTest {
 
         assertError(() -> service.addMilestone(request, "owner", "org"),
                 CrmHttpResultCode.FORBIDDEN, "delivery.resource.invisible");
-        verifyNoInteractions(milestoneMapper);
+        verifyNoInteractions(milestoneMapper, eventService);
     }
 
     private void assertError(org.junit.jupiter.api.function.Executable executable, CrmHttpResultCode code,

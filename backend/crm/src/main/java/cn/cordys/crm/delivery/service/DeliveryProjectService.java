@@ -34,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -41,8 +42,7 @@ import java.util.Set;
 /**
  * 交付项目服务：创建项目、按客户查询项目、全量替换成员。
  * <p>
- * W03.2 只写 {@code delivery_project/delivery_member/delivery_milestone} 三张表；项目事件表在 W04.1 建立后，
- * 创建与成员变更事件将在同一事务内补写，当前阶段不写事件。
+ * 创建项目与成员替换在业务写同一事务内写入 {@code delivery_event} 事件（项目创建、成员新增/移除/角色变更）。
  */
 @Service
 @Transactional(rollbackFor = Exception.class)
@@ -60,6 +60,8 @@ public class DeliveryProjectService {
     private ExtDeliveryMemberMapper extMemberMapper;
     @Resource
     private DeliveryAccessService accessService;
+    @Resource
+    private DeliveryEventService eventService;
     @Resource
     private UserQueryService userQueryService;
 
@@ -97,6 +99,7 @@ public class DeliveryProjectService {
         project.setCreateUser(userId);
         project.setUpdateUser(userId);
         projectMapper.insert(project);
+        eventService.recordProjectCreated(orgId, project.getId(), userId, now);
 
         DeliveryProjectAddResponse response = new DeliveryProjectAddResponse();
         response.setId(project.getId());
@@ -191,6 +194,8 @@ public class DeliveryProjectService {
         if (updated != 1) {
             throw DeliveryErrors.conflict("delivery.conflict.version_stale");
         }
+        // 旧清单在同一项目行锁内读取，用于计算成员事件差异；随后先删后插新清单
+        List<DeliveryMember> existingMembers = listMembers(orgId, projectId);
         extMemberMapper.deleteByProject(orgId, projectId);
         List<DeliveryMember> rows = new ArrayList<>(specs.size());
         for (MemberSpec spec : specs) {
@@ -209,8 +214,51 @@ public class DeliveryProjectService {
         if (!rows.isEmpty()) {
             memberMapper.batchInsert(rows);
         }
+        eventService.recordMemberChanges(orgId, projectId, userId, diffMembers(existingMembers, specs), now);
 
         return buildMemberSaveResponse(projectId, project.getLockVersion() + 1, specs);
+    }
+
+    private List<DeliveryMember> listMembers(String orgId, String projectId) {
+        DeliveryMember example = new DeliveryMember();
+        example.setOrganizationId(orgId);
+        example.setProjectId(projectId);
+        List<DeliveryMember> rows = memberMapper.select(example);
+        return rows == null ? List.of() : rows;
+    }
+
+    /**
+     * 对比旧成员清单与新成员清单，按「移除/角色变更（按旧清单顺序）→ 新增（按新清单顺序）」生成事件差异。
+     *
+     * @param existingMembers 替换前的成员行
+     * @param specs           替换后的成员清单
+     * @return 成员事件差异
+     */
+    private List<DeliveryEventService.MemberChange> diffMembers(List<DeliveryMember> existingMembers,
+            List<MemberSpec> specs) {
+        Map<String, String> oldRoles = new LinkedHashMap<>();
+        for (DeliveryMember member : existingMembers) {
+            oldRoles.put(member.getUserId(), member.getRole());
+        }
+        Map<String, String> newRoles = new LinkedHashMap<>();
+        for (MemberSpec spec : specs) {
+            newRoles.put(spec.userId(), spec.role());
+        }
+        List<DeliveryEventService.MemberChange> changes = new ArrayList<>();
+        for (Map.Entry<String, String> old : oldRoles.entrySet()) {
+            String newRole = newRoles.get(old.getKey());
+            if (newRole == null) {
+                changes.add(DeliveryEventService.MemberChange.removed(old.getKey(), old.getValue()));
+            } else if (!newRole.equals(old.getValue())) {
+                changes.add(DeliveryEventService.MemberChange.roleChanged(old.getKey(), old.getValue(), newRole));
+            }
+        }
+        for (Map.Entry<String, String> added : newRoles.entrySet()) {
+            if (!oldRoles.containsKey(added.getKey())) {
+                changes.add(DeliveryEventService.MemberChange.added(added.getKey(), added.getValue()));
+            }
+        }
+        return changes;
     }
 
     private String normalizeProjectName(String rawName) {

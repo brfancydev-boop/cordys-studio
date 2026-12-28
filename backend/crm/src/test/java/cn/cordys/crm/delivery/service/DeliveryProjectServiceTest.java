@@ -64,6 +64,7 @@ class DeliveryProjectServiceTest {
     private final ExtDeliveryProjectMapper extProjectMapper = mock(ExtDeliveryProjectMapper.class);
     private final ExtDeliveryMemberMapper extMemberMapper = mock(ExtDeliveryMemberMapper.class);
     private final DeliveryAccessService accessService = mock(DeliveryAccessService.class);
+    private final DeliveryEventService eventService = mock(DeliveryEventService.class);
     private final UserQueryService userQueryService = mock(UserQueryService.class);
     private MockedStatic<Translator> translator;
     private MockedStatic<IDGenerator> idGenerator;
@@ -76,6 +77,7 @@ class DeliveryProjectServiceTest {
         ReflectionTestUtils.setField(service, "extProjectMapper", extProjectMapper);
         ReflectionTestUtils.setField(service, "extMemberMapper", extMemberMapper);
         ReflectionTestUtils.setField(service, "accessService", accessService);
+        ReflectionTestUtils.setField(service, "eventService", eventService);
         ReflectionTestUtils.setField(service, "userQueryService", userQueryService);
         translator = mockStatic(Translator.class);
         translator.when(() -> Translator.get(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
@@ -119,6 +121,7 @@ class DeliveryProjectServiceTest {
         assertEquals(0, saved.getLockVersion());
         assertNotNull(saved.getCreateTime());
         assertEquals(saved.getCreateTime(), saved.getUpdateTime());
+        verify(eventService).recordProjectCreated("org", "proj-1", "creator", saved.getCreateTime());
     }
 
     @Test
@@ -129,7 +132,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.addProject(request, "creator", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.project_name_required");
-        verifyNoInteractions(accessService, projectMapper);
+        verifyNoInteractions(accessService, projectMapper, eventService);
     }
 
     @Test
@@ -140,7 +143,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.addProject(request, "creator", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.project_name_too_long");
-        verifyNoInteractions(accessService, projectMapper);
+        verifyNoInteractions(accessService, projectMapper, eventService);
     }
 
     @Test
@@ -150,7 +153,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.addProject(request, "creator", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.customer_required");
-        verifyNoInteractions(accessService, projectMapper);
+        verifyNoInteractions(accessService, projectMapper, eventService);
     }
 
     @Test
@@ -216,7 +219,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.saveMembers(request, "owner", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.member_duplicate");
-        verifyNoInteractions(extProjectMapper, extMemberMapper, projectMapper);
+        verifyNoInteractions(extProjectMapper, extMemberMapper, projectMapper, eventService);
     }
 
     @Test
@@ -248,7 +251,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.saveMembers(request, "owner", "org"),
                 CrmHttpResultCode.CONFLICT, "delivery.conflict.version_stale");
-        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper);
+        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper, eventService);
     }
 
     @Test
@@ -262,7 +265,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.saveMembers(request, "owner", "org"),
                 CrmHttpResultCode.CONFLICT, "delivery.conflict.project_closed");
-        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper);
+        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper, eventService);
     }
 
     @Test
@@ -274,7 +277,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.saveMembers(request, "owner", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.member_is_owner");
-        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper);
+        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper, eventService);
     }
 
     @Test
@@ -294,7 +297,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.saveMembers(readableRequest, "owner", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.member_customer_unreadable");
-        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper);
+        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper, eventService);
     }
 
     @Test
@@ -309,7 +312,7 @@ class DeliveryProjectServiceTest {
 
         assertError(() -> service.saveMembers(request, "owner", "org"),
                 CrmHttpResultCode.VALIDATE_FAILED, "delivery.param.reviewer_required");
-        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper);
+        verifyNoInteractions(extMemberMapper, memberMapper, projectMapper, eventService);
     }
 
     @Test
@@ -330,6 +333,9 @@ class DeliveryProjectServiceTest {
                 eq("owner"), anyLong())).thenReturn(1);
         when(userQueryService.getUserNameMap(List.of("u-deliverer", "u-reviewer")))
                 .thenReturn(Map.of("u-deliverer", "乙", "u-reviewer", "丙"));
+        DeliveryMember oldDelivererAsReviewer = existingMember("u-deliverer", "REVIEWER");
+        DeliveryMember oldRemoved = existingMember("u-removed", "DELIVERER");
+        when(memberMapper.select(any(DeliveryMember.class))).thenReturn(List.of(oldDelivererAsReviewer, oldRemoved));
 
         DeliveryMemberSaveResponse response = service.saveMembers(request, "owner", "org");
 
@@ -358,11 +364,22 @@ class DeliveryProjectServiceTest {
         assertEquals("member-2", rows.get(1).getId());
         assertEquals("REVIEWER", rows.get(1).getRole());
 
-        InOrder order = inOrder(extProjectMapper, extMemberMapper, memberMapper);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DeliveryEventService.MemberChange>> changeCaptor = ArgumentCaptor.forClass(List.class);
+        verify(eventService).recordMemberChanges(eq("org"), eq("proj-1"), eq("owner"),
+                changeCaptor.capture(), eq(rows.get(0).getCreateTime()));
+        assertEquals(List.of(
+                DeliveryEventService.MemberChange.roleChanged("u-deliverer", "REVIEWER", "DELIVERER"),
+                DeliveryEventService.MemberChange.removed("u-removed", "DELIVERER"),
+                DeliveryEventService.MemberChange.added("u-reviewer", "REVIEWER")), changeCaptor.getValue());
+
+        InOrder order = inOrder(extProjectMapper, extMemberMapper, memberMapper, eventService);
         order.verify(extProjectMapper).selectForUpdate("proj-1", "org");
         order.verify(extProjectMapper).increaseLockVersion("proj-1", "org", 2, "owner", rows.get(0).getCreateTime());
+        order.verify(memberMapper).select(any(DeliveryMember.class));
         order.verify(extMemberMapper).deleteByProject("org", "proj-1");
         order.verify(memberMapper).batchInsert(rows);
+        order.verify(eventService).recordMemberChanges(eq("org"), eq("proj-1"), eq("owner"), any(), anyLong());
         verify(projectMapper, never()).insert(any(DeliveryProject.class));
     }
 
@@ -383,6 +400,7 @@ class DeliveryProjectServiceTest {
         assertEquals(0, response.getMembers().size());
         verify(extMemberMapper).deleteByProject("org", "proj-1");
         verify(memberMapper, never()).batchInsert(anyList());
+        verify(eventService).recordMemberChanges(eq("org"), eq("proj-1"), eq("owner"), eq(List.of()), anyLong());
     }
 
     @Test
@@ -402,6 +420,17 @@ class DeliveryProjectServiceTest {
                 CrmHttpResultCode.CONFLICT, "delivery.conflict.version_stale");
         verify(extMemberMapper, never()).deleteByProject(anyString(), anyString());
         verify(memberMapper, never()).batchInsert(anyList());
+        verifyNoInteractions(eventService);
+    }
+
+    private DeliveryMember existingMember(String userId, String role) {
+        DeliveryMember member = new DeliveryMember();
+        member.setId("member-" + userId);
+        member.setProjectId("proj-1");
+        member.setUserId(userId);
+        member.setRole(role);
+        member.setOrganizationId("org");
+        return member;
     }
 
     private void assertError(org.junit.jupiter.api.function.Executable executable, CrmHttpResultCode code,
