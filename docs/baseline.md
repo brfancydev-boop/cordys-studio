@@ -355,10 +355,44 @@ mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=PageHelperCountSqlParserInteg
   - 点击「新建项目」→ 弹窗输入「星河社团-招新海报」→ 创建成功提示，列表出现一行：项目名称「星河社团-招新海报」、负责人 Administrator、已通过/里程碑总数 `0 / 0`、状态「进行中」、更新时间 `2026-12-28 14:21:22`；数据库 `delivery_project` 存在 `id=539259618191261696, owner_id=admin, status=ACTIVE, lock_version=0`。
   - `Page.reload` 后重新打开同一客户与「项目交付」标签，仍从数据库读出该行（名称、负责人、`0 / 0`、进行中、更新时间一致）。
   - 临时非成员用户（`org_admin` 角色具备 `DELIVERY:READ/ADD`，但不在 `delivery_member` 且非负责人）登录打开同一客户「项目交付」：断言页面文本含「共 0 个项目」「暂无交付项目」且不含「星河社团-招新海报」。
-- 截图存档（仓库外）：`D:/cordys-studio-data/screenshots/w033/` 下 `w033_05_delivery_empty.png`、`w033_06_create_modal.png`、`w033_07_project_created.png`、`w033_08_after_reload.png`、`w033_09_nonmember_empty.png`。
+- 截图存档：W03.4 已从 `D:/cordys-studio-data/screenshots/w033/` 复制到仓库 `docs/screenshots/w03/`（`w03_01_delivery_empty.png`、`w03_02_create_modal.png`、`w03_03_project_created.png`、`w03_04_after_reload.png`、`w03_05_nonmember_empty.png`），对应关系见 `docs/data-model.md` §10.3。
 - 清理与运行状态：删除烟测项目 `539259618191261696` 及临时非成员用户与 `sys_user_role/sys_organization_user` 行；`delivery_project/delivery_member/delivery_milestone` 与临时用户均回到 0；W01.3 客户与普通附件未改动；原版 `cordys-crm` 库未启动、未改动。前端 5173 与无头 Edge 已停止；隔离后端 8081 运行 W03.3 jar，库仍为 Flyway `1.10.3.2`。
 
 ### 14.3 下一步
 
 - W03.4：在 `crm/delivery` 补创建项目与按客户查询的集成测试（含非成员、公海客户、未知客户、权限位缺失等负例），整理迁移与标签初始化记录到 `docs/data-model.md`，并把本次联调截图正式纳入文档。
 - W04.1 起从迁移序号 `1.10.4` 新增 `delivery_event` 等表，并在创建项目/成员/里程碑写点补写事件。
+
+## 15. W03.4 交付项目集成测试、权限负例与数据模型定稿（2026-12-28）
+
+### 15.1 落地内容
+
+| 范围 | 落地方式 |
+| --- | --- |
+| 集成测试类 | 新增 `backend/crm/src/test/java/cn/cordys/crm/delivery/controller/DeliveryProjectControllerTests.java`（继承 `BaseTest`，自动带 `integration` 标签），共 10 个用例，使用真实 MySQL `8.0.46` + Redis `8.10.3-alpine` 容器 |
+| 创建与查询正向覆盖 | 创建项目返回与落库字段（会话负责人、组织、审计列、`ACTIVE`、`lock_version=0`、名称去空白）；按客户分页读出负责人名、里程碑总数/已通过数与更新时间；成员加入后可见；里程碑计数子查询；关键字去空白模糊查询与分页无重复 |
+| 权限与参数负例 | 名称空白/缺失/101 字符、缺客户、`current=0`/`pageSize=0` → 400；未知客户、跨组织客户、无客户读权限 → 403 `delivery.resource.invisible`；公海客户 → 403 `delivery.customer.in_pool`；缺 `DELIVERY:ADD`/`DELIVERY:READ` → 403；伪造 `ownerId/organizationId/id` 被忽略；非成员客户可读时返回 `total=0` 且响应体不含项目 ID/名称 |
+| 成员替换负例 | 非负责人成员 → 403 动作不允许；非成员 → 403 通用文案；过期 `expectedVersion` → 409；含负责人/重复用户/`OWNER` 角色/非组织用户 → 400 且成员与锁版本不变；合法替换与清空使锁版本 0→1→2→3，负责人不变 |
+| 迁移与初始化断言 | 全新库断言 `delivery_project/delivery_member/delivery_milestone` 存在、`org_admin` 5 条 `DELIVERY:*` 权限、`sys_parameter` 存在 `init.delivery.detail.tab=done` |
+| 测试数据隔离 | 每用例创建独立客户、项目、角色与用户（`data_scope=ALL`，按需授权并清缓存），`@AfterEach` 按 ID 清理成员、里程碑、项目、客户、用户/角色/权限并清权限缓存 |
+| 数据模型文档 | `docs/data-model.md` 定稿：补充 W03.3 标签初始化数据变更（§8）、迁移与恢复步骤及只读核验 SQL（§9）、W03.4 集成测试与联调证据（§10），并更新 W04.1 后续约束 |
+| 联调截图入仓 | 将 W03.3 的 5 张前后端联调截图复制到 `docs/screenshots/w03/`，在 `docs/data-model.md` §10.3 列出说明；`docs/baseline.md` §14 存档说明同步更新 |
+
+> 本步未改动生产代码、迁移脚本或前端代码；仅新增集成测试、截图与文档。
+
+### 15.2 验证记录
+
+- Docker：Docker Desktop 29.8.2 已启动（linux 引擎），所需镜像 `mysql:8.0.46`、`redis:8.10.3-alpine`、`testcontainers/ryuk:0.14.0` 均已存在。
+- 定向集成测试：
+  `TEMP=D:/temp TMP=D:/temp mvn -B -ntp -f backend/pom.xml -pl crm -am test -Dtest=DeliveryProjectControllerTests -Dsurefire.failIfNoSpecifiedTests=false -DskipAntRunForJenkins`
+  → `Tests run: 10, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS（100.9s）。
+  - 首次运行 9/10 通过，失败项为测试自身缺陷：同一测试角色被多个用户共享，导致「仅 `DELIVERY:READ`」用户同时拥有 `CUSTOMER_MANAGEMENT_READ` 而返回 200；改为每个测试用户独立角色后 10/10 通过。
+- 全量非集成单测（复核无回归）：
+  `TEMP=D:/temp TMP=D:/temp mvn -B -ntp -f backend/pom.xml -pl crm -am test -DexcludedGroups=integration -DskipAntRunForJenkins`
+  → `Tests run: 2365, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS。
+- 测试数据清理：集成测试容器为临时实例，用例 `@AfterEach` 按 ID 清理；未连接隔离演示库 `cordys-studio`，该库数据与 Flyway 版本 `1.10.3.2` 未变化；原版库 `cordys-crm` 未启动、未改动；隔离后端 8081 运行状态未改动。
+- 文档检查：`git diff --check` 通过；截图文件位于 `docs/screenshots/w03/`（5 张，约 504KB）。
+
+### 15.3 下一步
+
+- W04.1：从迁移序号 `1.10.4` 新增版本、版本附件、决定、事件、请求回执五张表（`delivery_event` 等），并回补 W03.2 创建/成员/里程碑事件写点；先用表驱动单测锁定状态迁移、首次提交冻结验收标准及非法操作。
