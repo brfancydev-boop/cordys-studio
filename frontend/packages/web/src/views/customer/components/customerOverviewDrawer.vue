@@ -269,6 +269,13 @@
             />
           </Suspense>
         </div>
+        <div v-if="activeTab === 'delivery'" class="h-full px-[24px] pt-[24px]">
+          <deliveryTab
+            :key="props.sourceId"
+            :source-id="props.sourceId"
+            :readonly="detailReadonly || collaborationReadonly"
+          />
+        </div>
         <CrmChangeRecord
           v-if="activeTab === 'changeRecord'"
           v-model:keyword="changeKeyword"
@@ -359,6 +366,7 @@
   import TransferForm from '@/components/business/crm-transfer-modal/transferForm.vue';
   import collaborator from './collaborator.vue';
   import customerRelation from './customerRelation.vue';
+  import deliveryTab from './delivery/index.vue';
   import businessTitleDrawer from '@/views/contract/businessTitle/components/detail.vue';
   import ContractTable from '@/views/contract/contract/components/contractTable.vue';
   import ContractDetailDrawer from '@/views/contract/contract/components/detail.vue';
@@ -593,6 +601,13 @@
         enable: true,
         permission: ['ORDER:READ'],
         internalKey: 'CUSTOMER_ORDER',
+      },
+      {
+        name: 'delivery',
+        tab: t('delivery.tab'),
+        enable: true,
+        permission: ['DELIVERY:READ'],
+        internalKey: 'CUSTOMER_DELIVERY',
       },
       { name: 'changeRecord', tab: t('common.changeRecord'), enable: true, internalKey: 'CHANGE_LOG' },
     ];

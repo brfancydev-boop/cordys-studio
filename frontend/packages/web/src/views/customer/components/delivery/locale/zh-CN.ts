@@ -1,0 +1,18 @@
+export default {
+  'delivery.tab': '项目交付',
+  'delivery.project.total': '共 {count} 个项目',
+  'delivery.project.name': '项目名称',
+  'delivery.project.owner': '负责人',
+  'delivery.project.milestoneProgress': '已通过 / 里程碑总数',
+  'delivery.project.status': '状态',
+  'delivery.project.status.active': '进行中',
+  'delivery.project.status.archived': '已归档',
+  'delivery.project.create': '新建项目',
+  'delivery.project.createTitle': '新建交付项目',
+  'delivery.project.namePlaceholder': '请输入项目名称',
+  'delivery.project.nameRequired': '请输入项目名称',
+  'delivery.project.nameTooLong': '项目名称不能超过100个字符',
+  'delivery.project.createSuccess': '项目创建成功',
+  'delivery.project.empty': '暂无交付项目',
+  'delivery.project.loadFailed': '交付项目加载失败',
+};

@@ -6,6 +6,7 @@ import useContractApi from '@lib/shared/api/modules/contract';
 import useCustomerApi from '@lib/shared/api/modules/customer';
 import useCustomFormApi from '@lib/shared/api/modules/customForm';
 import useDashboard from '@lib/shared/api/modules/dashboard';
+import useDeliveryApi from '@lib/shared/api/modules/delivery';
 import useFollowApi from '@lib/shared/api/modules/follow';
 import useHomeApi from '@lib/shared/api/modules/home';
 import useOpportunityApi from '@lib/shared/api/modules/opportunity';
@@ -57,6 +58,7 @@ const customerApi = useCustomerApi(CDR);
 const businessApi = useBusinessApi(CDR);
 const changeLogApi = useChangeLogApi(CDR);
 const dashboardApi = useDashboard(CDR);
+const deliveryApi = useDeliveryApi(CDR);
 const opportunityApi = useOpportunityApi(CDR);
 const contractApi = useContractApi(CDR);
 const orderApi = useOrderApi(CDR);
@@ -1027,3 +1029,5 @@ export const {
   testApprovalWebHook,
   getCCStatistic,
 } = processApi;
+
+export const { getDeliveryProjectPage, addDeliveryProject } = deliveryApi;

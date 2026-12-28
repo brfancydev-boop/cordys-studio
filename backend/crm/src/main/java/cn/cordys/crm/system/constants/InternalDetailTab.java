@@ -31,6 +31,7 @@ public enum InternalDetailTab {
     CUSTOMER_CONTRACT(FormKey.CUSTOMER.getKey(), FormKey.CONTRACT.getKey(), FormKey.CONTRACT.getKey(),
             "contractCustomer"),
     CUSTOMER_ORDER(FormKey.CUSTOMER.getKey(), FormKey.ORDER.getKey(), FormKey.ORDER.getKey(), "orderCustomer"),
+    CUSTOMER_DELIVERY(FormKey.CUSTOMER.getKey(), "module.form.detail_tab.delivery", null, null),
 
     CLUE_FOLLOW_RECORD(FormKey.CLUE.getKey(), FormKey.FOLLOW_RECORD.getKey(), FormKey.FOLLOW_RECORD.getKey(),
             "recordClue"),

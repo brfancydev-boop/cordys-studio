@@ -330,3 +330,35 @@ mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=PageHelperCountSqlParserInteg
 - 隔离后端 8081 运行 W03.2 新 jar（库 `cordys-studio`，Flyway `1.10.3.2`）；冒烟夹具与烟测业务数据已清理；前端 5173 未启动。
 - 下一步 W03.3：在客户详情抽屉接入最简「项目交付」标签，调用 `/delivery/project/page` 与 `/delivery/project/add`，新建项目后刷新可重新读出；非成员看到空态。
 - 后续：W03.4 补创建/查询/权限负例集成测试与 `docs/data-model.md` 定稿、首张前后端联调截图；W04.1 从迁移序号 `1.10.4` 起建 `delivery_event` 等 5 表，并回补 W03.2 创建/成员/里程碑事件。
+
+## 14. W03.3 客户详情「项目交付」标签与新建项目联调（2026-12-28）
+
+### 14.1 落地内容
+
+| 范围 | 落地方式 |
+| --- | --- |
+| 内置详情标签 | `InternalDetailTab` 新增 `CUSTOMER_DELIVERY(FormKey.CUSTOMER, "module.form.detail_tab.delivery", null, null)`；后端中英文 i18n 各新增 `module.form.detail_tab.delivery=项目交付 / Project Delivery`，无关联表单，不参与关联数据权限推导 |
+| 存量组织配置兼容 | `DataInitService` 新增一次性初始化键 `init.delivery.detail.tab`，复用 `moduleFormService::initInternalDetailTabs` 把缺失的 `CUSTOMER_DELIVERY` 补写进 `sys_module_form_blob.prop.detailTabs`（库内保存国际化键，读取时由 `resolveDetailTab` 解析为当前语言）；不修改已发布 SQL 迁移，保留已有改名/启停 |
+| 共享 API | `lib-shared/api/requrls/delivery.ts`（`/delivery/project/page`、`/delivery/project/add`）、`models/delivery/index.ts`、`api/modules/delivery.ts`；`web/src/api/modules/index.ts` 导出 `getDeliveryProjectPage`、`addDeliveryProject` |
+| 交付标签组件 | 新增 `views/customer/components/delivery/index.vue` 与同名 `locale/zh-CN.ts`、`locale/en-US.ts`：`CrmCard + CrmTable + useTable` 展示「共 N 个项目」、项目名称、负责人、已通过 / 里程碑总数、状态（进行中/已归档）、更新时间；含加载失败重试、空态「暂无交付项目」 |
+| 新建项目 | 有 `DELIVERY:ADD` 且非只读时显示「新建项目」；`CrmModal + n-form` 输入项目名称，前端去空白校验 1–100 字符并限制 `maxlength=100`；成功提示后关闭弹窗、回到第 1 页重新调用 `/delivery/project/page`，不本地拼接列表 |
+| 客户详情接入 | `customerOverviewDrawer.vue` 静态标签表在「订单」后、「变更记录」前新增 `delivery`（`internalKey: CUSTOMER_DELIVERY`、权限 `DELIVERY:READ`、默认文案 `delivery.tab`）；内容区以 `:key="props.sourceId"` 挂载，切换客户重建实例并重新查询；只读（审批只读或协作全部只读）时隐藏新建按钮 |
+| 非成员隔离 | 页面只展示接口返回值；非成员调用 `/delivery/project/page` 得到 `total=0/list=[]`，界面为「共 0 个项目 / 暂无交付项目」，不渲染任何项目名称或真实数量 |
+
+### 14.2 验证记录
+
+- 后端全量非集成单测：`TEMP=D:/temp TMP=D:/temp mvn -B -ntp -f backend/pom.xml -pl crm -am test -DexcludedGroups=integration -DskipAntRunForJenkins` → `Tests run: 2365, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS（含 `ModuleFormServiceTest`、`ClueTransitionDetailTabTest`、`RelatedResourcePermissionServiceTest`、`CustomerDetailTabPermissionTest` 等详情标签相关用例）。
+- 详情标签初始化核对：重启隔离后端后 `sys_parameter` 出现 `init.delivery.detail.tab=done`；`sys_module_form_blob` 的 CUSTOMER 配置末项为 `{internalKey: CUSTOMER_DELIVERY, name: module.form.detail_tab.delivery, enable: true}`；`GET /account/module/form` 返回的 `detailTabs` 共 11 项且名称解析为「项目交付」。
+- 前端检查：`pnpm --filter @cordys/web type:check` 仅剩基线已有的 `customerOverviewDrawer.vue` TS2589（同一 `displayTabList` 表达式在修改前的 HEAD 也会报错，非本次引入）；本次新增/修改文件无类型错误。对修改文件执行 web 与 lib-shared 各自的 ESLint 配置均通过。
+- Edge 无头（CDP，1600×1000）实测，前端 5173 + 隔离后端 8081：
+  - 管理员登录 → 客户列表打开「青禾摄影工作室（W01.3 模拟客户）」→ 进入「项目交付」标签：空态「共 0 个项目 / 暂无交付项目」，顶部有「新建项目」。
+  - 点击「新建项目」→ 弹窗输入「星河社团-招新海报」→ 创建成功提示，列表出现一行：项目名称「星河社团-招新海报」、负责人 Administrator、已通过/里程碑总数 `0 / 0`、状态「进行中」、更新时间 `2026-12-28 14:21:22`；数据库 `delivery_project` 存在 `id=539259618191261696, owner_id=admin, status=ACTIVE, lock_version=0`。
+  - `Page.reload` 后重新打开同一客户与「项目交付」标签，仍从数据库读出该行（名称、负责人、`0 / 0`、进行中、更新时间一致）。
+  - 临时非成员用户（`org_admin` 角色具备 `DELIVERY:READ/ADD`，但不在 `delivery_member` 且非负责人）登录打开同一客户「项目交付」：断言页面文本含「共 0 个项目」「暂无交付项目」且不含「星河社团-招新海报」。
+- 截图存档（仓库外）：`D:/cordys-studio-data/screenshots/w033/` 下 `w033_05_delivery_empty.png`、`w033_06_create_modal.png`、`w033_07_project_created.png`、`w033_08_after_reload.png`、`w033_09_nonmember_empty.png`。
+- 清理与运行状态：删除烟测项目 `539259618191261696` 及临时非成员用户与 `sys_user_role/sys_organization_user` 行；`delivery_project/delivery_member/delivery_milestone` 与临时用户均回到 0；W01.3 客户与普通附件未改动；原版 `cordys-crm` 库未启动、未改动。前端 5173 与无头 Edge 已停止；隔离后端 8081 运行 W03.3 jar，库仍为 Flyway `1.10.3.2`。
+
+### 14.3 下一步
+
+- W03.4：在 `crm/delivery` 补创建项目与按客户查询的集成测试（含非成员、公海客户、未知客户、权限位缺失等负例），整理迁移与标签初始化记录到 `docs/data-model.md`，并把本次联调截图正式纳入文档。
+- W04.1 起从迁移序号 `1.10.4` 新增 `delivery_event` 等表，并在创建项目/成员/里程碑写点补写事件。

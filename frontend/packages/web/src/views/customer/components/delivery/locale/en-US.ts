@@ -1,0 +1,18 @@
+export default {
+  'delivery.tab': 'Project Delivery',
+  'delivery.project.total': '{count} projects',
+  'delivery.project.name': 'Project Name',
+  'delivery.project.owner': 'Owner',
+  'delivery.project.milestoneProgress': 'Accepted / Milestones',
+  'delivery.project.status': 'Status',
+  'delivery.project.status.active': 'Active',
+  'delivery.project.status.archived': 'Archived',
+  'delivery.project.create': 'New Project',
+  'delivery.project.createTitle': 'New Delivery Project',
+  'delivery.project.namePlaceholder': 'Enter project name',
+  'delivery.project.nameRequired': 'Please enter the project name',
+  'delivery.project.nameTooLong': 'Project name must not exceed 100 characters',
+  'delivery.project.createSuccess': 'Project created',
+  'delivery.project.empty': 'No delivery projects yet',
+  'delivery.project.loadFailed': 'Failed to load delivery projects',
+};
