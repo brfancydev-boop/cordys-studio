@@ -420,3 +420,30 @@ mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=PageHelperCountSqlParserInteg
 ### 16.3 下一步
 
 - W04.2：实现提交命令 `POST /delivery/revision/submit`（请求号与载荷校验、回执查询与同请求重放、项目行锁 → 权限 → 回执 → 状态/`expectedVersion` → 条件更新、插入 `delivery_revision`、`REVISION_SUBMITTED` 事件与 `delivery_receipt`）；先写服务层事务回滚测试；附件接入前只用测试夹具，不开放无附件提交入口。
+
+## 17. W04.2 提交命令、版本序号、条件更新与同请求重放（2026-12-29）
+
+### 17.1 落地内容
+
+| 范围 | 落地方式 |
+| --- | --- |
+| 提交命令服务 | 新增 `DeliveryRevisionService#submitRevision`：参数/请求号校验，编程式 `TransactionTemplate`（`READ_COMMITTED` + `REQUIRES_NEW`）内按项目行锁 → `requireDelivererAccess` 权限 → 查回执 → 里程碑行锁 → 状态/`expectedVersion` → 可用验收人 → 条件更新 → 插入 `delivery_revision` → `DeliveryRevisionFileBinder` 绑定附件 → `REVISION_SUBMITTED` 事件 → `delivery_receipt` 回执写入；任一失败整体回滚 |
+| 载荷哈希 | 新增 `DeliveryPayloadHasher`：按固定字段顺序 `command/projectId/milestoneId/revisionId/expectedVersion/result/summary/tempFileIds` 以 `\n` 拼接后取 SHA-256（`summary` 去首尾空白并把 `\r\n` 归一为 `\n`，临时文件ID去重排序逗号连接）；新增 `DeliveryPayloadHasherTest` 12 例锁定规范向量 |
+| 回执/重放/冲突 | 新增 `ExtDeliveryReceiptMapper.selectByRequest`；同键同载荷回放不可变事实（`replayed=true`，仅 `revisionId/milestoneId/revisionNo/submittedAt`），同键异载荷 409/101409（新增 `CrmHttpResultCode.REQUEST_CONFLICT(101409)`）；权限先于回执、回执先于状态；回执唯一键冲突回滚后新事务重查回执 |
+| 条件更新与版本序号 | 新增 `ExtDeliveryMilestoneMapper.submitRevision`，按 `status IN ('OPEN','CHANGES_REQUESTED') AND lock_version=? AND revision_no=?` 条件更新（`status='IN_REVIEW'`、`current_revision_id`、`revision_no+1`、`lock_version+1`），影响行数非 1 则 409 `delivery.conflict.revision_changed`；重交沿用上一版本冻结 `criteria_snapshot`；首次提交标准去空白冻结；提交前校验可用验收人（否则 409 `delivery.conflict.reviewer_unavailable`） |
+| 附件绑定 fail-closed | 新增 `DeliveryRevisionFileBinder` 端口与 `BindCommand`；生产上下文不注册实现，`submitRevision` 进事务前抛 400 `delivery.file.unavailable`，不开放无附件提交入口；集成测试注册 `FixtureRevisionFileBinder` 直接写 `delivery_revision_file`（可切换为写入后抛错验证回滚）；W04.3 提供生产实现 |
+| 文案/错误码 | 新增 `REQUEST_CONFLICT(101409)`、`delivery.request.reused`、`delivery.file.unavailable`、`delivery.conflict.reviewer_unavailable`、`delivery.not_found` 及提交说明/文件/请求号参数校验文案（中英文）；`DeliveryErrors.requestConflict()/notFound()` |
+| 测试 | 新增 `DeliveryPayloadHasherTest`（12）、`DeliveryRevisionServiceTest`（23，含事务回滚/条件更新/回放/冲突/并发唯一键分支）、`DeliveryRevisionSubmitIntegrationTests`（7）；`DeliveryEventServiceTest` 增 1 例（共 6） |
+
+### 17.2 验证记录
+
+- 定向单测：`-Dtest=DeliveryPayloadHasherTest,DeliveryRevisionServiceTest,DeliveryEventServiceTest` → `Tests run: 41, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS。
+- 全量非集成单测：`Tests run: 2461, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS（W04.1 为 2425，新增 36 例，无回归）。
+- 定向集成测试（Docker Desktop 29.8.2，`mysql:8.0.46` + `redis:8.10.3-alpine`）：`-Dtest=DeliveryRevisionSubmitIntegrationTests` → `Tests run: 7, Failures: 0, Errors: 0, Skipped: 0`（93.1s）。覆盖：首次提交版本/附件/事件/回执字段与锁版本落库、同键同载荷回放、同键异载荷 101409、回执存在后撤权 403、负责人/验收人/非成员角色拒绝、夹具退回后重交 V2 沿用冻结标准且 V1 文件保留、文件绑定写入后失败整体回滚且同请求重试成功、缺可用验收人/过期 `expectedVersion` 无写入、同键并发提交只产生一条版本/事件/回执且一次 fresh+一次 replay。
+- 集成测试说明：W04.2 不开放 HTTP 提交入口，测试直接调用服务层；测试线程通过 Shiro `Subject` + `SessionUser` 与 `OrganizationContext` 绑定与真实请求一致的权限上下文并在 `finally` 清理（并发线程各自绑定）。生产上下文未注册 binder，不会出现无附件提交入口。
+- 未新增迁移脚本、未改动已发布迁移脚本；未改动前端；隔离库 `cordys-studio` 与 8081 后端保持 W04.1 状态（`1.10.4.1`，W04.2 无迁移）；原版 `cordys-crm` 库未启动、未改动。
+
+### 17.3 下一步
+
+- W04.3：临时文件上传/转正与正式绑定，提供 `DeliveryRevisionFileBinder` 生产实现（复用 `AttachmentService.appendTemp` 等既有附件机制，`sys_attachment.resource_id=revisionId`），补齐独立附件绑定与权限分支。
+- W04.4：开放 HTTP `POST /delivery/revision/submit` 与 Web 首次提交；W05.1 实现退回/通过命令与验收回执（沿用 `DeliveryPayloadHasher` 的 `ADD_DECISION` 字段与 `REQUEST_CONFLICT`）。

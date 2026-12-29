@@ -58,4 +58,22 @@ public final class DeliveryErrors {
     public static GenericException conflict(String messageKey) {
         return new GenericException(CrmHttpResultCode.CONFLICT, Translator.get(messageKey));
     }
+
+    /**
+     * 请求号复用：同一操作者、同一命令与请求号携带了不同载荷，返回 409/101409。
+     *
+     * @return 总异常
+     */
+    public static GenericException requestConflict() {
+        return new GenericException(CrmHttpResultCode.REQUEST_CONFLICT, Translator.get("delivery.request.reused"));
+    }
+
+    /**
+     * 可见项目下的子资源不存在，返回 404 专用文案，便于前端刷新详情。
+     *
+     * @return 总异常
+     */
+    public static GenericException notFound() {
+        return new GenericException(CrmHttpResultCode.NOT_FOUND, Translator.get("delivery.not_found"));
+    }
 }

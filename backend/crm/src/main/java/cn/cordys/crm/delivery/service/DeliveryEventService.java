@@ -96,6 +96,26 @@ public class DeliveryEventService {
     }
 
     /**
+     * 记录版本提交事件：前后态为里程碑状态，填写版本ID与请求号。
+     *
+     * @param organizationId 组织ID
+     * @param projectId      所属项目ID
+     * @param milestoneId    里程碑ID
+     * @param revisionId     新版本ID
+     * @param actorId        提交人ID
+     * @param beforeState    提交前里程碑状态
+     * @param afterState     提交后里程碑状态
+     * @param requestId      客户端请求号
+     * @param now            事件时间（毫秒时间戳）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void recordRevisionSubmitted(String organizationId, String projectId, String milestoneId,
+            String revisionId, String actorId, String beforeState, String afterState, String requestId, long now) {
+        record(organizationId, projectId, milestoneId, revisionId, actorId, DeliveryEventAction.REVISION_SUBMITTED,
+                beforeState, afterState, requestId, null, now);
+    }
+
+    /**
      * 记录成员清单全量替换产生的事件：每个新增、移除或角色变更的成员各一条事件，无变化时不写事件。
      *
      * @param organizationId 组织ID

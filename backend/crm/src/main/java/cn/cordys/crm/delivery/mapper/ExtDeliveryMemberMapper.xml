@@ -10,6 +10,14 @@
           AND user_id = #{userId}
     </select>
 
+    <select id="selectRole" resultType="java.lang.String">
+        SELECT role
+        FROM delivery_member
+        WHERE organization_id = #{organizationId}
+          AND project_id = #{projectId}
+          AND user_id = #{userId}
+    </select>
+
     <!-- 成员全量替换：先删后插与项目锁版本递增在同一事务内完成 -->
     <delete id="deleteByProject">
         DELETE

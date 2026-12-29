@@ -31,6 +31,16 @@ public final class DeliveryConstants {
     public static final int DECISION_REASON_MAX_LENGTH = 500;
 
     /**
+     * 单个版本允许的最大附件数量
+     */
+    public static final int MAX_FILES_PER_REVISION = 5;
+
+    /**
+     * 临时文件ID最大长度，对应 {@code delivery_revision_file.source_temp_id VARCHAR(32)}
+     */
+    public static final int TEMP_FILE_ID_MAX_LENGTH = 32;
+
+    /**
      * 请求号最小长度（{@code delivery_receipt.request_id}，仅允许字母、数字、下划线与连字符）
      */
     public static final int REQUEST_ID_MIN_LENGTH = 8;

@@ -149,6 +149,29 @@ class DeliveryEventServiceTest {
         assertEquals("reviewer", saved.getCreateUser());
     }
 
+    @Test
+    void recordRevisionSubmittedFillsRevisionStateAndRequestId() {
+        idGenerator.when(IDGenerator::nextStr).thenReturn("evt-7");
+
+        service.recordRevisionSubmitted("org", "proj-1", "ms-1", "rev-1", "deliverer", "CHANGES_REQUESTED",
+                "IN_REVIEW", "req-12345678", 6000L);
+
+        DeliveryEvent saved = captureSingleInsert();
+        assertEquals("evt-7", saved.getId());
+        assertEquals("org", saved.getOrganizationId());
+        assertEquals("proj-1", saved.getProjectId());
+        assertEquals("ms-1", saved.getMilestoneId());
+        assertEquals("rev-1", saved.getRevisionId());
+        assertEquals("deliverer", saved.getActorId());
+        assertEquals("REVISION_SUBMITTED", saved.getAction());
+        assertEquals("CHANGES_REQUESTED", saved.getBeforeState());
+        assertEquals("IN_REVIEW", saved.getAfterState());
+        assertEquals("req-12345678", saved.getRequestId());
+        assertNull(saved.getDetail());
+        assertEquals(6000L, saved.getCreateTime());
+        assertEquals("deliverer", saved.getCreateUser());
+    }
+
     private DeliveryEvent captureSingleInsert() {
         ArgumentCaptor<DeliveryEvent> captor = ArgumentCaptor.forClass(DeliveryEvent.class);
         verify(eventMapper).insert(captor.capture());

@@ -11,6 +11,7 @@ import cn.cordys.common.util.Translator;
 import cn.cordys.crm.customer.domain.Customer;
 import cn.cordys.crm.customer.service.CustomerCollaborationService;
 import cn.cordys.crm.delivery.constants.DeliveryErrors;
+import cn.cordys.crm.delivery.constants.DeliveryMemberRole;
 import cn.cordys.crm.delivery.constants.DeliveryProjectStatus;
 import cn.cordys.crm.delivery.domain.DeliveryProject;
 import cn.cordys.crm.delivery.mapper.ExtDeliveryMemberMapper;
@@ -137,6 +138,31 @@ public class DeliveryAccessService {
         }
         Customer customer = requireReadableCustomer(project.getCustomerId(), orgId, userId);
         if (!owner) {
+            throw DeliveryErrors.actionForbidden();
+        }
+        return customer;
+    }
+
+    /**
+     * 提交命令的统一授权：先判项目可见性（负责人或成员，否则 403 通用文案），再判客户可读，
+     * 最后要求操作者是交付成员（{@code DELIVERER} 且非负责人）；负责人或验收人等已可见成员得到 403 动作不允许。
+     *
+     * @param project 已按组织锁定的项目，可为 null
+     * @param userId  当前用户ID
+     * @param orgId   当前组织ID
+     * @return 通过校验的客户，供可用验收人校验使用
+     */
+    public Customer requireDelivererAccess(DeliveryProject project, String userId, String orgId) {
+        if (project == null) {
+            throw DeliveryErrors.resourceInvisible();
+        }
+        boolean owner = userId.equals(project.getOwnerId());
+        String role = owner ? null : extDeliveryMemberMapper.selectRole(orgId, project.getId(), userId);
+        if (!owner && role == null) {
+            throw DeliveryErrors.resourceInvisible();
+        }
+        Customer customer = requireReadableCustomer(project.getCustomerId(), orgId, userId);
+        if (owner || !DeliveryMemberRole.DELIVERER.name().equals(role)) {
             throw DeliveryErrors.actionForbidden();
         }
         return customer;

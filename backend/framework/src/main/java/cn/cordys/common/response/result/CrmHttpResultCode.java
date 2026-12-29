@@ -72,7 +72,12 @@ public enum CrmHttpResultCode implements IResultCode {
     /**
      * 状态冲突（版本过期、资源状态不允许当前操作等），后三位映射 HTTP 409
      */
-    CONFLICT(100409, "http_result_conflict");
+    CONFLICT(100409, "http_result_conflict"),
+
+    /**
+     * 请求号复用（同一请求号携带不同载荷），后三位映射 HTTP 409
+     */
+    REQUEST_CONFLICT(101409, "http_result_request_conflict");
 
     private final int code;
     private final String message;

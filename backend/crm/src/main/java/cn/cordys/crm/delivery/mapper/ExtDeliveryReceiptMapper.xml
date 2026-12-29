@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="cn.cordys.crm.delivery.mapper.ExtDeliveryReceiptMapper">
+    <select id="selectByRequest" resultType="cn.cordys.crm.delivery.domain.DeliveryReceipt"
+            flushCache="true" useCache="false">
+        SELECT *
+        FROM delivery_receipt
+        WHERE organization_id = #{organizationId}
+          AND actor_id = #{actorId}
+          AND command = #{command}
+          AND request_id = #{requestId}
+    </select>
+</mapper>
