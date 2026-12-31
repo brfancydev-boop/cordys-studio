@@ -41,6 +41,16 @@ public final class DeliveryConstants {
     public static final int TEMP_FILE_ID_MAX_LENGTH = 32;
 
     /**
+     * 单个交付版本附件的最大字节数（20MB）
+     */
+    public static final long MAX_FILE_SIZE_BYTES = 20L * 1024 * 1024;
+
+    /**
+     * 单个版本全部附件的最大合计字节数（40MB）
+     */
+    public static final long MAX_TOTAL_FILE_SIZE_BYTES = 40L * 1024 * 1024;
+
+    /**
      * 请求号最小长度（{@code delivery_receipt.request_id}，仅允许字母、数字、下划线与连字符）
      */
     public static final int REQUEST_ID_MIN_LENGTH = 8;

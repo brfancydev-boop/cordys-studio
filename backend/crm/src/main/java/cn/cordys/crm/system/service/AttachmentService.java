@@ -117,9 +117,14 @@ public class AttachmentService {
 
     /**
      * 业务数据删除后清理附件，权限由调用方的业务删除校验保证。
+     * 交付版本附件不可通过清理路径删除（FR-30）。
      */
     public void deleteForResourceCleanup(String attachmentId) {
-        deleteFile(attachmentId, attachmentMapper.selectByPrimaryKey(attachmentId));
+        Attachment attachment = attachmentMapper.selectByPrimaryKey(attachmentId);
+        if (attachment != null && attachmentPermissionService.isDeliveryRevisionResource(attachment.getResourceId())) {
+            throw new GenericException(CrmHttpResultCode.FORBIDDEN, Translator.get("delivery.file.immutable"));
+        }
+        deleteFile(attachmentId, attachment);
     }
 
     private void deleteFile(String attachmentId, Attachment attachment) {
@@ -209,6 +214,17 @@ public class AttachmentService {
         }
     }
 
+    /**
+     * 获取临时文件的归属（{@code orgId:userId}），供交付等业务在转正前校验归属与有效期。
+     *
+     * @param tempFileId 临时文件ID
+     * @return 归属串；不存在或已过期时为 null
+     */
+    public String getTemporaryOwner(String tempFileId) {
+        checkAttachmentId(tempFileId);
+        return stringRedisTemplate.opsForValue().get(TEMP_OWNER_PREFIX + tempFileId);
+    }
+
     private void checkTemporaryPermission(String attachmentId, String orgId, String userId) {
         checkAttachmentId(attachmentId);
         if (StringUtils.isAnyBlank(orgId, userId)
@@ -239,6 +255,10 @@ public class AttachmentService {
      * @param transferRequest 转存参数
      */
     public void processTemp(UploadTransferRequest transferRequest) {
+        if (attachmentPermissionService.isDeliveryRevisionResource(transferRequest.getResourceId())) {
+            // 交付版本附件只能通过 appendTemp 专用绑定路径创建，禁止普通字段转存作用于 revisionId（FR-30）
+            throw new GenericException(CrmHttpResultCode.FORBIDDEN, Translator.get("delivery.file.immutable"));
+        }
         List<String> requestedIds = transferRequest.getTempFileIds().stream().distinct().toList();
         requestedIds.forEach(this::checkAttachmentId);
         List<Attachment> attachments = new ArrayList<>();
@@ -437,6 +457,10 @@ public class AttachmentService {
         LambdaQueryWrapper<Attachment> queryWrapper = new LambdaQueryWrapper<>();
         queryWrapper.in(Attachment::getId, oldOfNewIdMap.keySet().stream().toList());
         List<Attachment> attachments = attachmentMapper.selectListByLambda(queryWrapper);
+        if (attachments.stream().anyMatch(attachment ->
+                attachmentPermissionService.isDeliveryRevisionResource(attachment.getResourceId()))) {
+            throw new GenericException(CrmHttpResultCode.FORBIDDEN, Translator.get("delivery.file.immutable"));
+        }
         Map<String, Attachment> attachmentMap = attachments.stream()
                 .collect(Collectors.toMap(Attachment::getId, Function.identity()));
         List<Attachment> newAttachments = new ArrayList<>();

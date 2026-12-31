@@ -26,15 +26,20 @@ import cn.cordys.crm.delivery.dto.request.DeliveryRevisionSubmitRequest;
 import cn.cordys.crm.delivery.dto.response.DeliveryRevisionSubmitResponse;
 import cn.cordys.crm.delivery.dto.response.DeliveryMilestoneAddResponse;
 import cn.cordys.crm.delivery.dto.response.DeliveryProjectAddResponse;
+import cn.cordys.crm.system.domain.Attachment;
 import cn.cordys.crm.system.domain.OrganizationUser;
 import cn.cordys.crm.system.domain.Role;
 import cn.cordys.crm.system.domain.RolePermission;
 import cn.cordys.crm.system.domain.User;
 import cn.cordys.crm.system.domain.UserRole;
+import cn.cordys.crm.system.dto.request.UploadTransferRequest;
+import cn.cordys.crm.system.service.AttachmentService;
 import cn.cordys.mybatis.BaseMapper;
+import cn.cordys.security.FileAccessTokenUtils;
 import cn.cordys.security.SessionConstants;
 import cn.cordys.security.SessionUser;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.Cookie;
 import org.apache.shiro.session.Session;
 import org.apache.shiro.subject.Subject;
 import org.apache.shiro.util.ThreadContext;
@@ -47,13 +52,17 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -66,8 +75,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -82,12 +93,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * W04.2 提交命令的服务层集成测试（真实 MySQL 容器 + 完整应用上下文 + 附件绑定测试夹具）。
+ * W04.3 提交命令与版本附件绑定的服务层集成测试（真实 MySQL/Redis 容器 + 完整应用上下文 + 真实临时文件上传）。
  * <p>
- * 附件正式绑定在 W04.3 接入，本测试通过 {@link FixtureRevisionFileBinder} 写 {@code delivery_revision_file}，
- * 不经过 HTTP 入口（W04.2 不开放无附件提交入口）。覆盖：首次提交落库字段与锁序结果、同键同载荷回放、
- * 同键异载荷 409/101409、回执存在后撤权不回放、重交生成 V2 并沿用冻结标准、文件绑定失败整体回滚及
- * 同请求重试成功、缺可用验收人/过期版本无写入、同键并发提交只产生一条版本/事件/回执。
+ * 临时文件通过真实 {@code POST /attachment/upload/temp} 上传，提交走生产 {@link DeliveryRevisionFileBinderImpl}
+ * （{@code appendTemp} 转正 + {@code delivery_revision_file} 落库）；{@link FixtureRevisionFileBinder} 仅作为
+ * {@code @Primary} 包装层，用于在真实绑定完成后注入故障验证整体回滚。覆盖：首次提交落库字段与锁序结果、
+ * 附件权限独立分支的预览/下载、已提交版本附件的写保护、无效/过期/他人/已用/已转正/超量临时文件拒绝且无部分成功、
+ * 同键同载荷回放（优先于临时文件失效）、同键异载荷 409/101409、回执存在后撤权不回放、重交生成 V2 并沿用冻结标准、
+ * 文件绑定失败整体回滚及同请求重试成功、缺可用验收人/过期版本无写入、同键并发提交只产生一条版本/事件/回执。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
@@ -98,11 +111,26 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
     private static final String PROJECT_ADD = "/delivery/project/add";
     private static final String MEMBERS = "/delivery/project/members";
     private static final String MILESTONE_ADD = "/delivery/milestone/add";
+    private static final String UPLOAD_TEMP = "/attachment/upload/temp";
+    private static final String PREVIEW = "/attachment/preview/";
+    private static final String DOWNLOAD = "/attachment/download/";
+    private static final String TEMP_OWNER_PREFIX = "attachment:temp:owner:";
+    private static final byte[] PDF_CONTENT = "%PDF-1.4 delivery integration test".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PNG_CONTENT = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02,
+            0x03};
 
     @Resource
     private DeliveryRevisionService deliveryRevisionService;
     @Resource
     private FixtureRevisionFileBinder fixtureBinder;
+    @Resource
+    private AttachmentService attachmentService;
+    @Resource
+    private DeliveryAttachmentPermissionService deliveryAttachmentPermissionService;
+    @Resource
+    private BaseMapper<Attachment> attachmentMapper;
+    @Resource
+    private StringRedisTemplate stringRedisTemplate;
     @Resource
     private BaseMapper<Customer> customerMapper;
     @Resource
@@ -136,15 +164,18 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
     private final List<String> userIds = new ArrayList<>();
     private final Map<String, String> roleIdByUserId = new LinkedHashMap<>();
     private final Set<String> grantedPermissions = new LinkedHashSet<>();
+    private final List<String> uploadedTempIds = new ArrayList<>();
 
     @BeforeEach
     void resetFixtureBinder() {
         fixtureBinder.failAfterPersist = false;
+        fixtureBinder.lastRows = List.of();
     }
 
     @AfterEach
     void cleanUpTestData() {
         fixtureBinder.failAfterPersist = false;
+        fixtureBinder.lastRows = List.of();
         Set<String> allMilestoneIds = new LinkedHashSet<>(milestoneIds);
         for (String projectId : projectIds) {
             DeliveryMilestone milestoneExample = new DeliveryMilestone();
@@ -162,6 +193,14 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 for (DeliveryRevision revision : revisions) {
                     DeliveryRevisionFile fileExample = new DeliveryRevisionFile();
                     fileExample.setRevisionId(revision.getId());
+                    List<DeliveryRevisionFile> revisionFiles = revisionFileMapper.select(fileExample);
+                    if (revisionFiles != null) {
+                        for (DeliveryRevisionFile file : revisionFiles) {
+                            if (file.getAttachmentId() != null) {
+                                attachmentMapper.deleteByPrimaryKey(file.getAttachmentId());
+                            }
+                        }
+                    }
                     revisionFileMapper.delete(fileExample);
                 }
             }
@@ -206,6 +245,8 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         userIds.clear();
         roleIdByUserId.clear();
         grantedPermissions.clear();
+        uploadedTempIds.forEach(id -> stringRedisTemplate.delete(TEMP_OWNER_PREFIX + id));
+        uploadedTempIds.clear();
     }
 
     @Test
@@ -220,8 +261,8 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
         String milestoneId = addMilestone(project.getId(), "招新海报 V1", "  日期与报名页一致、二维码可读  ");
         int baseEventCount = eventsOf(project.getId()).size();
-        String temp1 = "tmp" + IDGenerator.nextStr();
-        String temp2 = "tmp" + IDGenerator.nextStr();
+        String temp1 = uploadPdf(deliverer.auth(), "招新海报.pdf");
+        String temp2 = uploadPng(deliverer.auth(), "预览图.png");
         String requestId = "req-" + IDGenerator.nextStr();
         DeliveryRevisionSubmitRequest request = submitRequest(milestoneId, 0, "  首次提交说明  ",
                 List.of(temp1, temp2), requestId);
@@ -236,12 +277,12 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         assertFalse(response.getReplayed());
         assertNotNull(response.getSubmittedAt());
         assertEquals(2, response.getFiles().size());
-        assertEquals("fixture-" + temp1 + ".pdf", response.getFiles().get(0).getFileName());
-        assertEquals(1024L, response.getFiles().get(0).getSize());
-        assertEquals(DeliveryPayloadHasher.sha256Hex(temp1), response.getFiles().get(0).getSha256());
-        assertEquals("fixture-" + temp2 + ".pdf", response.getFiles().get(1).getFileName());
-        assertEquals(1025L, response.getFiles().get(1).getSize());
-        assertEquals(DeliveryPayloadHasher.sha256Hex(temp2), response.getFiles().get(1).getSha256());
+        assertEquals("招新海报.pdf", response.getFiles().get(0).getFileName());
+        assertEquals((long) PDF_CONTENT.length, response.getFiles().get(0).getSize());
+        assertEquals(DeliveryPayloadHasher.sha256Hex(PDF_CONTENT), response.getFiles().get(0).getSha256());
+        assertEquals("预览图.png", response.getFiles().get(1).getFileName());
+        assertEquals((long) PNG_CONTENT.length, response.getFiles().get(1).getSize());
+        assertEquals(DeliveryPayloadHasher.sha256Hex(PNG_CONTENT), response.getFiles().get(1).getSha256());
         assertNotNull(response.getFiles().get(0).getAttachmentId());
         assertNotEquals(response.getFiles().get(0).getAttachmentId(), response.getFiles().get(1).getAttachmentId());
 
@@ -279,7 +320,18 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
             assertEquals(DEFAULT_ORGANIZATION_ID, file.getOrganizationId());
             assertEquals(deliverer.userId(), file.getCreateUser());
             assertEquals(response.getRevisionId(), file.getRevisionId());
+            Attachment attachment = attachmentMapper.selectByPrimaryKey(file.getAttachmentId());
+            assertNotNull(attachment);
+            assertEquals(DEFAULT_ORGANIZATION_ID, attachment.getOrganizationId());
+            assertEquals(response.getRevisionId(), attachment.getResourceId());
+            assertEquals(file.getFileName(), attachment.getName());
+            assertEquals(file.getSize(), attachment.getSize());
+            assertEquals("LOCAL", attachment.getStorage());
+            assertEquals(deliverer.userId(), attachment.getCreateUser());
         });
+        assertEquals(Set.of("pdf", "png"), files.stream()
+                .map(file -> attachmentMapper.selectByPrimaryKey(file.getAttachmentId()).getType())
+                .collect(Collectors.toSet()));
 
         List<DeliveryEvent> events = eventsOf(project.getId());
         List<DeliveryEvent> submittedEvents = events.stream()
@@ -309,7 +361,9 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         assertEquals(deliverer.userId(), receipt.getActorId());
         assertEquals(submittedAt, receipt.getCreateTime());
 
-        // 同键同载荷重放：只返回原版本引用，不新增版本/文件/事件/回执
+        // 同键同载荷重放：即使临时文件已过期（删除归属键），仍返回原版本引用，不新增版本/文件/事件/回执
+        stringRedisTemplate.delete(TEMP_OWNER_PREFIX + temp1);
+        stringRedisTemplate.delete(TEMP_OWNER_PREFIX + temp2);
         DeliveryRevisionSubmitResponse replay = submitAs(deliverer.userId(), request);
         assertEquals(Boolean.TRUE, replay.getReplayed());
         assertEquals(response.getRevisionId(), replay.getRevisionId());
@@ -337,9 +391,10 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         assertEquals(baseEventCount + 1, eventsOf(project.getId()).size());
         assertEquals(1, receiptsOf(deliverer.userId()).size());
 
-        // 新请求号但过期状态/锁版本：里程碑已 IN_REVIEW → 409，不产生新记录
+        // 新请求号但过期状态/锁版本：临时文件有效时才会走到状态校验 → 409，不产生新记录
+        String staleTemp = uploadPdf(deliverer.auth(), "重复提交.pdf");
         DeliveryRevisionSubmitRequest stale = submitRequest(milestoneId, 0, "重复提交说明",
-                List.of("tmp" + IDGenerator.nextStr()), "req-" + IDGenerator.nextStr());
+                List.of(staleTemp), "req-" + IDGenerator.nextStr());
         GenericException conflict = assertThrows(GenericException.class,
                 () -> submitAs(deliverer.userId(), stale));
         assertSame(CrmHttpResultCode.CONFLICT, conflict.getErrorCode());
@@ -360,7 +415,7 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name()),
                 member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
         String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
-        String tempId = "tmp" + IDGenerator.nextStr();
+        String tempId = uploadPdf(deliverer.auth(), "首次提交.pdf");
         String requestId = "req-" + IDGenerator.nextStr();
         DeliveryRevisionSubmitRequest request = submitRequest(milestoneId, 0, "首次提交说明",
                 List.of(tempId), requestId);
@@ -392,26 +447,29 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
         String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
 
-        // 负责人（管理员）不是交付成员：403 动作不允许
+        // 负责人（管理员）不是交付成员：403 动作不允许（用其本人上传的临时文件通过锁前校验）
+        String ownerTemp = uploadPdf(adminAuthInfo, "负责人提交.pdf");
         GenericException ownerSubmit = assertThrows(GenericException.class,
                 () -> submitAs(InternalUser.ADMIN.getValue(),
-                        submitRequest(milestoneId, 0, "负责人提交", List.of("tmp" + IDGenerator.nextStr()),
+                        submitRequest(milestoneId, 0, "负责人提交", List.of(ownerTemp),
                                 "req-" + IDGenerator.nextStr())));
         assertSame(CrmHttpResultCode.FORBIDDEN, ownerSubmit.getErrorCode());
         assertEquals("当前操作不允许", ownerSubmit.getMessage());
 
         // 验收人尝试提交：403 动作不允许
+        String reviewerTemp = uploadPdf(reviewer.auth(), "验收人提交.pdf");
         GenericException reviewerSubmit = assertThrows(GenericException.class,
                 () -> submitAs(reviewer.userId(),
-                        submitRequest(milestoneId, 0, "验收人提交", List.of("tmp" + IDGenerator.nextStr()),
+                        submitRequest(milestoneId, 0, "验收人提交", List.of(reviewerTemp),
                                 "req-" + IDGenerator.nextStr())));
         assertSame(CrmHttpResultCode.FORBIDDEN, reviewerSubmit.getErrorCode());
         assertEquals("当前操作不允许", reviewerSubmit.getMessage());
 
         // 非成员尝试提交：403 通用不可见文案（不泄漏项目/里程碑）
+        String outsiderTemp = uploadPdf(outsider.auth(), "非成员提交.pdf");
         GenericException outsiderSubmit = assertThrows(GenericException.class,
                 () -> submitAs(outsider.userId(),
-                        submitRequest(milestoneId, 0, "非成员提交", List.of("tmp" + IDGenerator.nextStr()),
+                        submitRequest(milestoneId, 0, "非成员提交", List.of(outsiderTemp),
                                 "req-" + IDGenerator.nextStr())));
         assertSame(CrmHttpResultCode.FORBIDDEN, outsiderSubmit.getErrorCode());
         assertEquals("资源不存在或无权访问", outsiderSubmit.getMessage());
@@ -464,7 +522,7 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         applyAudit(v1File, deliverer.userId(), baseTime);
         revisionFileMapper.insert(v1File);
 
-        String tempId = "tmp" + IDGenerator.nextStr();
+        String tempId = uploadPdf(deliverer.auth(), "V2-招新海报.pdf");
         String requestId = "req-" + IDGenerator.nextStr();
         DeliveryRevisionSubmitResponse response = submitAs(deliverer.userId(),
                 submitRequest(milestone.getId(), 2, "  修订后再次提交  ", List.of(tempId), requestId));
@@ -504,8 +562,18 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         assertEquals(1, v1Files.size());
         assertEquals(v1File.getAttachmentId(), v1Files.get(0).getAttachmentId());
         assertEquals("V1-招新海报.pdf", v1Files.get(0).getFileName());
-        assertEquals(1, revisionFilesOf(response.getRevisionId()).size());
-        assertEquals(tempId, revisionFilesOf(response.getRevisionId()).get(0).getSourceTempId());
+        List<DeliveryRevisionFile> v2Files = revisionFilesOf(response.getRevisionId());
+        assertEquals(1, v2Files.size());
+        DeliveryRevisionFile v2File = v2Files.get(0);
+        assertEquals(tempId, v2File.getSourceTempId());
+        assertEquals("V2-招新海报.pdf", v2File.getFileName());
+        assertEquals((long) PDF_CONTENT.length, v2File.getSize());
+        assertEquals(DeliveryPayloadHasher.sha256Hex(PDF_CONTENT), v2File.getSha256());
+        assertEquals(response.getFiles().get(0).getAttachmentId(), v2File.getAttachmentId());
+        Attachment v2Attachment = attachmentMapper.selectByPrimaryKey(v2File.getAttachmentId());
+        assertNotNull(v2Attachment);
+        assertEquals(response.getRevisionId(), v2Attachment.getResourceId());
+        assertEquals("V2-招新海报.pdf", v2Attachment.getName());
 
         DeliveryEvent event = eventsOf(project.getId()).stream()
                 .filter(item -> DeliveryEventAction.REVISION_SUBMITTED.name().equals(item.getAction()))
@@ -533,8 +601,8 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
         String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
         int baseEventCount = eventsOf(project.getId()).size();
-        String temp1 = "tmp" + IDGenerator.nextStr();
-        String temp2 = "tmp" + IDGenerator.nextStr();
+        String temp1 = uploadPdf(deliverer.auth(), "回滚一.pdf");
+        String temp2 = uploadPng(deliverer.auth(), "回滚二.png");
         String requestId = "req-" + IDGenerator.nextStr();
         DeliveryRevisionSubmitRequest request = submitRequest(milestoneId, 0, "回滚验证提交",
                 List.of(temp1, temp2), requestId);
@@ -544,7 +612,11 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 () -> submitAs(deliverer.userId(), request));
         assertTrue(hasCauseMessage(failure, "fixture revision file binding failure"));
 
-        // 文件绑定在写入版本与版本附件之后失败：里程碑条件更新、版本、版本附件、事件、回执必须全部回滚
+        // 真实绑定已写入版本附件与正式附件记录后抛错：里程碑条件更新、版本、版本附件、正式附件、事件、回执必须全部回滚
+        assertEquals(2, fixtureBinder.lastRows.size());
+        for (DeliveryRevisionFile row : fixtureBinder.lastRows) {
+            assertNull(attachmentMapper.selectByPrimaryKey(row.getAttachmentId()));
+        }
         DeliveryMilestone milestone = milestoneMapper.selectByPrimaryKey(milestoneId);
         assertEquals(DeliveryMilestoneStatus.OPEN.name(), milestone.getStatus());
         assertNull(milestone.getCurrentRevisionId());
@@ -564,8 +636,17 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         assertEquals(Boolean.FALSE, response.getReplayed());
         assertEquals(1, response.getRevisionNo());
         assertEquals(1, response.getLockVersion());
-        assertEquals(Set.of(temp1, temp2), revisionFilesOf(response.getRevisionId()).stream()
+        List<DeliveryRevisionFile> retriedFiles = revisionFilesOf(response.getRevisionId());
+        assertEquals(2, retriedFiles.size());
+        assertEquals(Set.of(temp1, temp2), retriedFiles.stream()
                 .map(DeliveryRevisionFile::getSourceTempId).collect(Collectors.toSet()));
+        assertEquals(Set.of("回滚一.pdf", "回滚二.png"), retriedFiles.stream()
+                .map(DeliveryRevisionFile::getFileName).collect(Collectors.toSet()));
+        retriedFiles.forEach(file -> {
+            Attachment attachment = attachmentMapper.selectByPrimaryKey(file.getAttachmentId());
+            assertNotNull(attachment);
+            assertEquals(response.getRevisionId(), attachment.getResourceId());
+        });
         assertEquals(1, revisionsOf(milestoneId).size());
         assertEquals(1, receiptsOf(deliverer.userId()).size());
         assertEquals(DeliveryMilestoneStatus.IN_REVIEW.name(),
@@ -584,9 +665,10 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name())));
         String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
 
+        String noReviewerTemp = uploadPdf(deliverer.auth(), "无验收人.pdf");
         GenericException noReviewer = assertThrows(GenericException.class,
                 () -> submitAs(deliverer.userId(),
-                        submitRequest(milestoneId, 0, "无验收人提交", List.of("tmp" + IDGenerator.nextStr()),
+                        submitRequest(milestoneId, 0, "无验收人提交", List.of(noReviewerTemp),
                                 "req-" + IDGenerator.nextStr())));
         assertSame(CrmHttpResultCode.CONFLICT, noReviewer.getErrorCode());
         assertEquals("没有可用的验收人，请先由负责人配置验收人", noReviewer.getMessage());
@@ -597,9 +679,10 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         saveMembers(project.getId(), 1, List.of(
                 member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name()),
                 member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
+        String staleTemp = uploadPdf(deliverer.auth(), "过期版本.pdf");
         GenericException stale = assertThrows(GenericException.class,
                 () -> submitAs(deliverer.userId(),
-                        submitRequest(milestoneId, 5, "过期版本提交", List.of("tmp" + IDGenerator.nextStr()),
+                        submitRequest(milestoneId, 5, "过期版本提交", List.of(staleTemp),
                                 "req-" + IDGenerator.nextStr())));
         assertSame(CrmHttpResultCode.CONFLICT, stale.getErrorCode());
         assertEquals("页面数据已过期，请刷新后重试", stale.getMessage());
@@ -610,8 +693,9 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 .filter(event -> DeliveryEventAction.REVISION_SUBMITTED.name().equals(event.getAction()))
                 .count());
 
+        String finalTemp = uploadPdf(deliverer.auth(), "补齐验收人.pdf");
         DeliveryRevisionSubmitResponse response = submitAs(deliverer.userId(),
-                submitRequest(milestoneId, 0, "补齐验收人后提交", List.of("tmp" + IDGenerator.nextStr()),
+                submitRequest(milestoneId, 0, "补齐验收人后提交", List.of(finalTemp),
                         "req-" + IDGenerator.nextStr()));
         assertEquals(Boolean.FALSE, response.getReplayed());
         assertEquals(1, response.getRevisionNo());
@@ -630,7 +714,7 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
                 member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name()),
                 member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
         String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
-        String tempId = "tmp" + IDGenerator.nextStr();
+        String tempId = uploadPdf(deliverer.auth(), "并发同键.pdf");
         String requestId = "req-" + IDGenerator.nextStr();
         DeliveryRevisionSubmitRequest request = submitRequest(milestoneId, 0, "并发同键提交",
                 List.of(tempId), requestId);
@@ -678,14 +762,294 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         assertEquals(1, receiptsOf(deliverer.userId()).size());
     }
 
+    @Test
+    void submitRejectsInvalidExpiredForeignAndUnknownTempFilesWithoutWrites() throws Exception {
+        Customer customer = insertCustomer();
+        DeliveryProjectAddResponse project = createProjectAsAdmin(customer.getId());
+        TestUser deliverer = createUser("交付-校验提交人乙", PermissionConstants.CUSTOMER_MANAGEMENT_READ,
+                PermissionConstants.DELIVERY_SUBMIT);
+        TestUser reviewer = createUser("交付-校验验收人丙", PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        saveMembers(project.getId(), 0, List.of(
+                member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name()),
+                member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
+        String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
+        int baseEventCount = eventsOf(project.getId()).size();
+
+        // 扩展名伪装为 pdf 但文件头不是 PDF：按格式无效拒绝
+        String fakePdf = uploadTemp(deliverer.auth(), "fake.pdf", MediaType.APPLICATION_PDF_VALUE,
+                "not a pdf".getBytes(StandardCharsets.UTF_8));
+        expectSubmissionError(deliverer.userId(),
+                submitRequest(milestoneId, 0, "非法内容提交", List.of(fakePdf), "req-" + IDGenerator.nextStr()),
+                CrmHttpResultCode.VALIDATE_FAILED, "仅支持 PDF、PNG 格式的有效文件");
+
+        // 未上传过或已过期的临时文件
+        String unknown = "tmp" + IDGenerator.nextStr();
+        expectSubmissionError(deliverer.userId(),
+                submitRequest(milestoneId, 0, "未知文件提交", List.of(unknown), "req-" + IDGenerator.nextStr()),
+                CrmHttpResultCode.VALIDATE_FAILED, "临时文件不存在或已失效，请重新上传");
+        String expired = uploadPdf(deliverer.auth(), "过期.pdf");
+        stringRedisTemplate.delete(TEMP_OWNER_PREFIX + expired);
+        expectSubmissionError(deliverer.userId(),
+                submitRequest(milestoneId, 0, "过期文件提交", List.of(expired), "req-" + IDGenerator.nextStr()),
+                CrmHttpResultCode.VALIDATE_FAILED, "临时文件不存在或已失效，请重新上传");
+
+        // 他人上传的临时文件
+        String foreign = uploadPdf(reviewer.auth(), "他人文件.pdf");
+        expectSubmissionError(deliverer.userId(),
+                submitRequest(milestoneId, 0, "他人文件提交", List.of(foreign), "req-" + IDGenerator.nextStr()),
+                CrmHttpResultCode.FORBIDDEN, "无权使用该文件");
+
+        // 所有失败都未留下版本、事件、回执或里程碑状态变化
+        DeliveryMilestone milestone = milestoneMapper.selectByPrimaryKey(milestoneId);
+        assertEquals(DeliveryMilestoneStatus.OPEN.name(), milestone.getStatus());
+        assertNull(milestone.getCurrentRevisionId());
+        assertNull(milestone.getAcceptedRevisionId());
+        assertEquals(0, milestone.getRevisionNo());
+        assertEquals(0, milestone.getLockVersion());
+        assertTrue(revisionsOf(milestoneId).isEmpty());
+        assertTrue(receiptsOf(deliverer.userId()).isEmpty());
+        assertEquals(baseEventCount, eventsOf(project.getId()).size());
+        assertEquals(0, eventsOf(project.getId()).stream()
+                .filter(event -> DeliveryEventAction.REVISION_SUBMITTED.name().equals(event.getAction()))
+                .count());
+    }
+
+    @Test
+    void submitRejectsPromotedAttachmentConsumedTempAndTooManyFiles() throws Exception {
+        Customer customer = insertCustomer();
+        DeliveryProjectAddResponse project = createProjectAsAdmin(customer.getId());
+        TestUser deliverer = createUser("交付-复用提交人乙", PermissionConstants.CUSTOMER_MANAGEMENT_READ,
+                PermissionConstants.DELIVERY_SUBMIT);
+        TestUser reviewer = createUser("交付-复用验收人丙", PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        saveMembers(project.getId(), 0, List.of(
+                member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name()),
+                member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
+        String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
+
+        String temp = uploadPdf(deliverer.auth(), "首版.pdf");
+        String firstRequestId = "req-" + IDGenerator.nextStr();
+        DeliveryRevisionSubmitResponse first = submitAs(deliverer.userId(),
+                submitRequest(milestoneId, 0, "首次提交", List.of(temp), firstRequestId));
+        assertEquals(Boolean.FALSE, first.getReplayed());
+        String revisionId = first.getRevisionId();
+        String attachmentId = first.getFiles().get(0).getAttachmentId();
+        int baseEventCount = eventsOf(project.getId()).size();
+
+        // 已转正附件 ID 不能作为临时文件再次提交
+        expectSubmissionError(deliverer.userId(),
+                submitRequest(milestoneId, 1, "复用正式附件", List.of(attachmentId),
+                        "req-" + IDGenerator.nextStr()),
+                CrmHttpResultCode.VALIDATE_FAILED, "文件已被使用或不是临时文件，请重新上传");
+        // 已绑定到历史版本的临时文件不能被新请求再次使用
+        expectSubmissionError(deliverer.userId(),
+                submitRequest(milestoneId, 1, "复用已用临时文件", List.of(temp),
+                        "req-" + IDGenerator.nextStr()),
+                CrmHttpResultCode.VALIDATE_FAILED, "文件已被使用或不是临时文件，请重新上传");
+        // 每版本最多 5 个文件
+        List<String> sixFiles = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            sixFiles.add(uploadPdf(deliverer.auth(), "批量-" + i + ".pdf"));
+        }
+        expectSubmissionError(deliverer.userId(),
+                submitRequest(milestoneId, 1, "超量提交", sixFiles, "req-" + IDGenerator.nextStr()),
+                CrmHttpResultCode.VALIDATE_FAILED, "每个版本最多上传5个文件");
+
+        // 拒绝不产生部分成功记录：版本、文件、事件、回执与里程碑均保持首次提交结果
+        assertEquals(1, revisionsOf(milestoneId).size());
+        assertEquals(revisionId, revisionsOf(milestoneId).get(0).getId());
+        assertEquals(1, revisionFilesOf(revisionId).size());
+        assertEquals(attachmentId, revisionFilesOf(revisionId).get(0).getAttachmentId());
+        assertEquals(1, receiptsOf(deliverer.userId()).size());
+        assertEquals(firstRequestId, receiptsOf(deliverer.userId()).get(0).getRequestId());
+        assertEquals(baseEventCount, eventsOf(project.getId()).size());
+        DeliveryMilestone milestone = milestoneMapper.selectByPrimaryKey(milestoneId);
+        assertEquals(DeliveryMilestoneStatus.IN_REVIEW.name(), milestone.getStatus());
+        assertEquals(revisionId, milestone.getCurrentRevisionId());
+        assertEquals(1, milestone.getRevisionNo());
+        assertEquals(1, milestone.getLockVersion());
+    }
+
+    @Test
+    void attachmentPreviewAndDownloadEnforceRevisionPermissionAndAllowOwnerAndMembers() throws Exception {
+        Customer customer = insertCustomer();
+        DeliveryProjectAddResponse project = createProjectAsAdmin(customer.getId());
+        TestUser deliverer = createUser("交付-权限成员乙", PermissionConstants.CUSTOMER_MANAGEMENT_READ,
+                PermissionConstants.DELIVERY_SUBMIT);
+        TestUser reviewer = createUser("交付-权限验收人丙", PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        TestUser outsider = createUser("交付-权限非成员丁", PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        TestUser revoked = createUser("交付-权限撤销成员戊", PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        TestUser restricted = createUser("交付-权限客户不可读己", PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        saveMembers(project.getId(), 0, List.of(
+                member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name()),
+                member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name()),
+                member(revoked.userId(), DeliveryMemberRole.DELIVERER.name()),
+                member(restricted.userId(), DeliveryMemberRole.REVIEWER.name())));
+        String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
+        String tempId = uploadPdf(deliverer.auth(), "权限测试.pdf");
+        DeliveryRevisionSubmitResponse response = submitAs(deliverer.userId(),
+                submitRequest(milestoneId, 0, "附件权限提交", List.of(tempId), "req-" + IDGenerator.nextStr()));
+        String revisionId = response.getRevisionId();
+        String attachmentId = response.getFiles().get(0).getAttachmentId();
+
+        // 撤销成员：移除 revoked（保留验收人）；随后移除 restricted 的客户读权限
+        saveMembers(project.getId(), 1, List.of(
+                member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name()),
+                member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name()),
+                member(restricted.userId(), DeliveryMemberRole.DELIVERER.name())));
+        RolePermission restrictedRead = new RolePermission();
+        restrictedRead.setRoleId(restricted.roleId());
+        restrictedRead.setPermissionId(PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        rolePermissionMapper.delete(restrictedRead);
+        permissionCache.clearCache(restricted.userId(), DEFAULT_ORGANIZATION_ID);
+
+        // 负责人（管理员）、交付成员、验收人可预览/下载且内容与原件一致
+        for (AuthInfo auth : List.of(adminAuthInfo, deliverer.auth(), reviewer.auth())) {
+            MvcResult preview = getAs(auth, PREVIEW + attachmentId);
+            assertEquals(200, preview.getResponse().getStatus());
+            assertArrayEquals(PDF_CONTENT, preview.getResponse().getContentAsByteArray());
+            MvcResult download = getAs(auth, DOWNLOAD + attachmentId);
+            assertEquals(200, download.getResponse().getStatus());
+            assertArrayEquals(PDF_CONTENT, download.getResponse().getContentAsByteArray());
+        }
+
+        // 非成员、已撤销成员、客户不可读成员、未知附件均返回 403
+        for (AuthInfo auth : List.of(outsider.auth(), revoked.auth(), restricted.auth())) {
+            assertEquals(403, getAs(auth, PREVIEW + attachmentId).getResponse().getStatus());
+            assertEquals(403, getAs(auth, DOWNLOAD + attachmentId).getResponse().getStatus());
+        }
+        assertEquals(403, getAs(deliverer.auth(), PREVIEW + "unknown" + IDGenerator.nextStr())
+                .getResponse().getStatus());
+        assertEquals(403, getAs(deliverer.auth(), DOWNLOAD + "unknown" + IDGenerator.nextStr())
+                .getResponse().getStatus());
+
+        // 跨组织与未知用户直接调用权限分支同样 403 不可见
+        GenericException foreignOrg = assertThrows(GenericException.class,
+                () -> deliveryAttachmentPermissionService.checkRevisionReadPermission(revisionId, "other-org",
+                        deliverer.userId()));
+        assertSame(CrmHttpResultCode.FORBIDDEN, foreignOrg.getErrorCode());
+        assertEquals("资源不存在或无权访问", foreignOrg.getMessage());
+        GenericException ghost = assertThrows(GenericException.class,
+                () -> deliveryAttachmentPermissionService.checkRevisionReadPermission(revisionId,
+                        DEFAULT_ORGANIZATION_ID, "ghost-user"));
+        assertSame(CrmHttpResultCode.FORBIDDEN, ghost.getErrorCode());
+        assertEquals("资源不存在或无权访问", ghost.getMessage());
+    }
+
+    @Test
+    void submittedRevisionAttachmentsAreImmutableAcrossGenericAttachmentPaths() throws Exception {
+        Customer customer = insertCustomer();
+        DeliveryProjectAddResponse project = createProjectAsAdmin(customer.getId());
+        TestUser deliverer = createUser("交付-写保护提交人乙", PermissionConstants.CUSTOMER_MANAGEMENT_READ,
+                PermissionConstants.DELIVERY_SUBMIT);
+        TestUser reviewer = createUser("交付-写保护验收人丙", PermissionConstants.CUSTOMER_MANAGEMENT_READ);
+        saveMembers(project.getId(), 0, List.of(
+                member(deliverer.userId(), DeliveryMemberRole.DELIVERER.name()),
+                member(reviewer.userId(), DeliveryMemberRole.REVIEWER.name())));
+        String milestoneId = addMilestone(project.getId(), "招新海报 V1", "日期与报名页一致");
+        String tempId = uploadPdf(deliverer.auth(), "不可变附件.pdf");
+        DeliveryRevisionSubmitResponse response = submitAs(deliverer.userId(),
+                submitRequest(milestoneId, 0, "写保护提交", List.of(tempId), "req-" + IDGenerator.nextStr()));
+        String revisionId = response.getRevisionId();
+        String attachmentId = response.getFiles().get(0).getAttachmentId();
+
+        // 通用删除路径（按 ID 删除）拒绝
+        GenericException delete = assertThrows(GenericException.class,
+                () -> withSessionAs(deliverer.userId(), () -> {
+                    attachmentService.delete(attachmentId);
+                    return null;
+                }));
+        assertImmutable(delete);
+
+        // 业务数据清理路径拒绝
+        GenericException cleanup = assertThrows(GenericException.class,
+                () -> attachmentService.deleteForResourceCleanup(attachmentId));
+        assertImmutable(cleanup);
+
+        // 普通字段保存/转存路径以 revisionId 为目标时拒绝（不替换、不删除版本附件）
+        GenericException process = assertThrows(GenericException.class,
+                () -> attachmentService.processTemp(new UploadTransferRequest(DEFAULT_ORGANIZATION_ID, revisionId,
+                        deliverer.userId(), List.of("tmp" + IDGenerator.nextStr()))));
+        assertImmutable(process);
+
+        // 业务复制路径不能把版本附件复制/挂到其他资源
+        GenericException copy = assertThrows(GenericException.class,
+                () -> attachmentService.batchCopyOfIdMap(Map.of(attachmentId, "copy-" + IDGenerator.nextStr()),
+                        "target-resource", deliverer.userId()));
+        assertImmutable(copy);
+
+        // 附件与版本绑定保持不变且仍可按权限读取
+        Attachment reloaded = attachmentMapper.selectByPrimaryKey(attachmentId);
+        assertNotNull(reloaded);
+        assertEquals(revisionId, reloaded.getResourceId());
+        assertEquals(DEFAULT_ORGANIZATION_ID, reloaded.getOrganizationId());
+        assertEquals(attachmentId, revisionFilesOf(revisionId).get(0).getAttachmentId());
+        MvcResult preview = getAs(deliverer.auth(), PREVIEW + attachmentId);
+        assertEquals(200, preview.getResponse().getStatus());
+        assertArrayEquals(PDF_CONTENT, preview.getResponse().getContentAsByteArray());
+    }
+
+    private void assertImmutable(GenericException exception) {
+        assertSame(CrmHttpResultCode.FORBIDDEN, exception.getErrorCode());
+        assertEquals("已提交版本的文件不能修改或删除", exception.getMessage());
+    }
+
+    private GenericException expectSubmissionError(String userId, DeliveryRevisionSubmitRequest request,
+            CrmHttpResultCode expectedCode, String expectedMessage) {
+        GenericException error = assertThrows(GenericException.class, () -> submitAs(userId, request));
+        assertSame(expectedCode, error.getErrorCode());
+        assertEquals(expectedMessage, error.getMessage());
+        return error;
+    }
+
+    private String uploadPdf(AuthInfo auth, String fileName) throws Exception {
+        return uploadTemp(auth, fileName, MediaType.APPLICATION_PDF_VALUE, PDF_CONTENT);
+    }
+
+    private String uploadPng(AuthInfo auth, String fileName) throws Exception {
+        return uploadTemp(auth, fileName, MediaType.IMAGE_PNG_VALUE, PNG_CONTENT);
+    }
+
+    private String uploadTemp(AuthInfo auth, String fileName, String contentType, byte[] content) throws Exception {
+        MockMultipartFile file = new MockMultipartFile("files", fileName, contentType, content);
+        MockMultipartHttpServletRequestBuilder builder = MockMvcRequestBuilders.multipart(UPLOAD_TEMP);
+        builder.file(file);
+        builder.header(SessionConstants.HEADER_TOKEN, auth.getSessionId())
+                .header(SessionConstants.CSRF_TOKEN, auth.getCsrfToken())
+                .header("Organization-Id", DEFAULT_ORGANIZATION_ID)
+                .header(HttpHeaders.ACCEPT_LANGUAGE, "zh-CN");
+        MvcResult result = mockMvc.perform(builder).andExpect(status().isOk()).andReturn();
+        List<String> tempIds = getResultDataArray(result, String.class);
+        assertNotNull(tempIds);
+        assertEquals(1, tempIds.size());
+        String tempId = tempIds.get(0);
+        assertNotNull(tempId);
+        uploadedTempIds.add(tempId);
+        return tempId;
+    }
+
+    private MvcResult getAs(AuthInfo auth, String url) throws Exception {
+        MockHttpServletRequestBuilder builder = MockMvcRequestBuilders.get(url)
+                .header(SessionConstants.HEADER_TOKEN, auth.getSessionId())
+                .header(SessionConstants.CSRF_TOKEN, auth.getCsrfToken())
+                .header("Organization-Id", DEFAULT_ORGANIZATION_ID)
+                .header(HttpHeaders.ACCEPT_LANGUAGE, "zh-CN")
+                .cookie(new Cookie("F_A_TOKEN", FileAccessTokenUtils.generateToken(auth.getSessionId())));
+        return mockMvc.perform(builder).andReturn();
+    }
+
     /**
      * 在当前测试线程内建立与真实请求一致的会话/组织上下文后调用提交服务。
      * <p>
      * 服务层权限校验（{@code PermissionUtils}）依赖 Shiro Session 中的 {@link SessionUser} 与
-     * {@link OrganizationContext} 组织ID；W04.2 不开放 HTTP 提交入口，因此集成测试直接调用服务时
+     * {@link OrganizationContext} 组织ID；W04.4 才开放 HTTP 提交入口，因此集成测试直接调用服务时
      * 必须显式绑定上下文，并在结束后恢复，避免线程复用造成上下文泄漏。
      */
     private DeliveryRevisionSubmitResponse submitAs(String userId, DeliveryRevisionSubmitRequest request) {
+        return withSessionAs(userId, () -> deliveryRevisionService.submitRevision(request, userId,
+                DEFAULT_ORGANIZATION_ID));
+    }
+
+    private <T> T withSessionAs(String userId, Supplier<T> action) {
         Subject previousSubject = ThreadContext.getSubject();
         SessionUser sessionUser = new SessionUser();
         sessionUser.setId(userId);
@@ -698,7 +1062,7 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
         ThreadContext.bind(subject);
         OrganizationContext.setOrganizationId(DEFAULT_ORGANIZATION_ID);
         try {
-            return deliveryRevisionService.submitRevision(request, userId, DEFAULT_ORGANIZATION_ID);
+            return action.get();
         } finally {
             OrganizationContext.clear();
             ThreadContext.unbindSubject();
@@ -922,53 +1286,30 @@ class DeliveryRevisionSubmitIntegrationTests extends BaseTest {
     static class FixtureConfig {
 
         @Bean
-        FixtureRevisionFileBinder fixtureRevisionFileBinder(JdbcTemplate jdbcTemplate) {
-            return new FixtureRevisionFileBinder(jdbcTemplate);
+        @Primary
+        FixtureRevisionFileBinder fixtureRevisionFileBinder(DeliveryRevisionFileBinderImpl delegate) {
+            return new FixtureRevisionFileBinder(delegate);
         }
     }
 
     /**
-     * 附件绑定测试夹具：在提交事务内为每个临时文件写入一条版本附件记录；可切换为写入后抛错以验证整体回滚。
+     * 附件绑定测试夹具：委托生产 {@link DeliveryRevisionFileBinderImpl} 完成真实转正与落库，
+     * 可切换为绑定写入后抛错以验证提交事务整体回滚。
      */
     static class FixtureRevisionFileBinder implements DeliveryRevisionFileBinder {
 
-        private static final String INSERT_SQL = "INSERT INTO delivery_revision_file "
-                + "(id, revision_id, attachment_id, source_temp_id, file_name, size, sha256, organization_id, "
-                + "create_time, update_time, create_user, update_user) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)";
-
-        private final JdbcTemplate jdbcTemplate;
+        private final DeliveryRevisionFileBinderImpl delegate;
         private volatile boolean failAfterPersist;
+        private volatile List<DeliveryRevisionFile> lastRows = List.of();
 
-        FixtureRevisionFileBinder(JdbcTemplate jdbcTemplate) {
-            this.jdbcTemplate = jdbcTemplate;
+        FixtureRevisionFileBinder(DeliveryRevisionFileBinderImpl delegate) {
+            this.delegate = delegate;
         }
 
         @Override
         public List<DeliveryRevisionFile> bind(BindCommand command) {
-            long now = command.submitTime();
-            List<DeliveryRevisionFile> rows = new ArrayList<>();
-            int index = 0;
-            for (String tempFileId : command.tempFileIds()) {
-                DeliveryRevisionFile row = new DeliveryRevisionFile();
-                row.setId(IDGenerator.nextStr());
-                row.setRevisionId(command.revisionId());
-                row.setAttachmentId(IDGenerator.nextStr());
-                row.setSourceTempId(tempFileId);
-                row.setFileName("fixture-" + tempFileId + ".pdf");
-                row.setSize(1024L + index);
-                row.setSha256(DeliveryPayloadHasher.sha256Hex(tempFileId));
-                row.setOrganizationId(command.organizationId());
-                row.setCreateTime(now);
-                row.setUpdateTime(now);
-                row.setCreateUser(command.operatorId());
-                row.setUpdateUser(command.operatorId());
-                jdbcTemplate.update(INSERT_SQL, row.getId(), row.getRevisionId(), row.getAttachmentId(),
-                        row.getSourceTempId(), row.getFileName(), row.getSize(), row.getSha256(),
-                        row.getOrganizationId(), row.getCreateTime(), row.getUpdateTime(), row.getCreateUser(),
-                        row.getUpdateUser());
-                rows.add(row);
-                index++;
-            }
+            List<DeliveryRevisionFile> rows = delegate.bind(command);
+            lastRows = List.copyOf(rows);
             if (failAfterPersist) {
                 throw new IllegalStateException("fixture revision file binding failure");
             }

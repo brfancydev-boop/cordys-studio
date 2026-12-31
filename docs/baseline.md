@@ -447,3 +447,27 @@ mvn -B -ntp -f backend/pom.xml test -pl crm -Dtest=PageHelperCountSqlParserInteg
 
 - W04.3：临时文件上传/转正与正式绑定，提供 `DeliveryRevisionFileBinder` 生产实现（复用 `AttachmentService.appendTemp` 等既有附件机制，`sys_attachment.resource_id=revisionId`），补齐独立附件绑定与权限分支。
 - W04.4：开放 HTTP `POST /delivery/revision/submit` 与 Web 首次提交；W05.1 实现退回/通过命令与验收回执（沿用 `DeliveryPayloadHasher` 的 `ADD_DECISION` 字段与 `REQUEST_CONFLICT`）。
+
+## 18. W04.3 临时文件校验、正式附件绑定与独立附件权限分支（2026-12-31）
+
+### 18.1 落地内容
+
+| 范围 | 落地方式 |
+| --- | --- |
+| 临时文件校验 | 新增 `DeliveryRevisionFileValidator`：锁前校验空清单、非临时/已转正附件 ID、Redis 归属与 1 天有效期、临时目录存在性、仅 PDF/PNG（扩展名小写归一 + 文件头魔数复核）、单文件 ≤20MB、单版本合计 ≤40MB，生成文件名/大小/SHA-256 的 `ValidatedFile`；`requireUnused` 在事务内回执未命中后复查 `sys_attachment` 与 `delivery_revision_file.source_temp_id`，拒绝已使用临时文件 |
+| 提交服务接入 | `DeliveryRevisionService#submitRevision` 锁前校验并暂存失败，事务内仍按项目锁 → 权限 → 回执判定，同键同载荷回放优先于临时文件失效/已使用，同键异载荷仍 409/101409；新请求才抛出校验/已使用错误且不锁里程碑不写记录；`BindCommand` 携带 `ValidatedFile` 列表（保留 8 参兼容构造） |
+| 正式附件绑定 | 新增 `DeliveryRevisionFileBinderImpl`：校验元数据数量与顺序 → `AttachmentService.appendTemp` 生成 `sys_attachment` 独立正式附件（`resource_id=revisionId`、原文件名、大小、LOCAL、审计列）→ 逐条写 `delivery_revision_file`；不使用 `processTemp`、不暴露删除/清理路径；唯一键冲突转 400 `delivery.file.already_used` 回滚整个提交事务 |
+| 独立附件权限分支 | 新增 `DeliveryAttachmentPermissionService`：`isRevisionResource` 识别版本资源；读取要求附件/版本/里程碑/项目同组织、负责人或项目成员、客户可读，否则 403 不可见；`rejectRevisionWrite()` 拒绝一切写入。`AttachmentPermissionService` 对交付版本附件分流（读只走版本分支，写恒拒绝）；`AttachmentService.delete`/`deleteForResourceCleanup`/`processTemp`/`batchCopyOfIdMap` 对版本附件一律 403 `delivery.file.immutable`；新增 `getTemporaryOwner` 供校验器读取归属 |
+| 常量/哈希/文案 | `DeliveryConstants` 新增 20MB/40MB 上限；`DeliveryPayloadHasher.sha256Hex(byte[])`；中英文新增 `delivery.file.expired/forbidden/invalid/too_large`、`delivery.files.total_too_large`、`delivery.file.already_used`、`delivery.file.immutable` |
+| 测试 | 新增 `DeliveryRevisionFileValidatorTest`(15)、`DeliveryRevisionFileBinderImplTest`(6)、`DeliveryAttachmentPermissionServiceTest`(10)、`IdGeneratorTestInitializer`；更新 `DeliveryRevisionServiceTest`(+5)、`AttachmentPermissionServiceTest`(+3)、`AttachmentServiceTest`(+5)、`DeliveryPayloadHasherTest`(+1)；改写 `DeliveryRevisionSubmitIntegrationTests` 为真实上传 + 生产绑定（7→11 例，`FixtureRevisionFileBinder` 改为 `@Primary` 委托包装） |
+
+### 18.2 验证记录
+
+- 定向单测：`-Dtest=DeliveryRevisionFileValidatorTest,DeliveryRevisionFileBinderImplTest,DeliveryAttachmentPermissionServiceTest,AttachmentPermissionServiceTest,AttachmentServiceTest,DeliveryRevisionServiceTest,DeliveryPayloadHasherTest` → `Tests run: 155, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS。
+- 全量非集成单测：`Tests run: 2506, Failures: 0, Errors: 0, Skipped: 0`，BUILD SUCCESS（W04.2 为 2461，新增 45 例，无回归）。
+- 定向集成测试（Docker Desktop 29.8.2，`mysql:8.0.46` + `redis:8.10.3-alpine`）：`-Dtest=DeliveryRevisionSubmitIntegrationTests` → `Tests run: 11, Failures: 0, Errors: 0, Skipped: 0`（106.2s）。覆盖真实临时上传与转正、附件权限预览/下载（负责人/成员/验收人通过；非成员/撤销成员/客户不可读/未知/跨组织 403）、版本附件写保护、非法/过期/他人/已用/已转正/超量拒绝且无部分成功、绑定失败整体回滚且重试成功、重交 V2 沿用冻结标准、缺验收人/过期版本无写入与同键并发只产生一条版本/事件/回执。
+- 说明：预览接口经 Shiro `F_A_TOKEN` Cookie 过滤，测试以 `FileAccessTokenUtils.generateToken(sessionId)` 构造 Cookie；新增 `IdGeneratorTestInitializer` 避免静态 mock 把 `DEFAULT_UID_GENERATOR` 固化为 null 污染同 JVM 其他测试。未新增迁移脚本、未改动已发布迁移脚本、未改动前端；隔离库与 8081 后端保持 `1.10.4.1`；原版 `cordys-crm` 未启动未改动。
+
+### 18.3 下一步
+
+- W04.4：开放 HTTP `POST /delivery/revision/submit` 与 Web 首次提交（临时上传、附件清单、失败重试与同请求号重放）；W05.1 实现退回/通过 `ADD_DECISION` 与验收回执。

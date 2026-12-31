@@ -92,6 +92,7 @@ class AttachmentServiceTest {
     private static final String RESOURCE_ID = "test-resource";
     private static final String USER_ID = "test-user";
     private static final String SAVE_FAILED_MESSAGE = "审批附件保存失败";
+    private static final String DELIVERY_IMMUTABLE_MESSAGE = "已提交版本的文件不能修改或删除";
 
     private ApplicationContext previousApplicationContext;
     private MessageSource previousMessageSource;
@@ -139,6 +140,7 @@ class AttachmentServiceTest {
         previousMessageSource = (MessageSource) ReflectionTestUtils.getField(Translator.class, "messageSource");
         StaticMessageSource messages = new StaticMessageSource();
         messages.addMessage("approval.attachment.save_failed", LocaleContextHolder.getLocale(), SAVE_FAILED_MESSAGE);
+        messages.addMessage("delivery.file.immutable", LocaleContextHolder.getLocale(), DELIVERY_IMMUTABLE_MESSAGE);
         new Translator().setMessageSource(messages);
     }
 
@@ -710,6 +712,73 @@ class AttachmentServiceTest {
                 () -> assertTrue(deletedFolders.getAllValues().stream()
                         .allMatch(request -> StorageType.LOCAL.name().equals(request.getStorage()))));
         verifyNoMoreInteractions(files);
+    }
+
+    @Test
+    void deliveryRevisionAttachmentsCannotBeDeletedThroughResourceCleanup() {
+        Attachment attachment = attachment("revision-file");
+        attachment.setResourceId("rev-1");
+        when(attachmentMapper.selectByPrimaryKey("revision-file")).thenReturn(attachment);
+        when(permissions.isDeliveryRevisionResource("rev-1")).thenReturn(true);
+
+        GenericException exception = assertThrows(GenericException.class,
+                () -> service.deleteForResourceCleanup("revision-file"));
+
+        assertEquals(CrmHttpResultCode.FORBIDDEN, exception.getErrorCode());
+        assertEquals(DELIVERY_IMMUTABLE_MESSAGE, exception.getMessage());
+        verifyNoInteractions(files);
+    }
+
+    @Test
+    void ordinaryAttachmentCleanupStillDeletesFileWhenNotDeliveryRevision() {
+        Attachment attachment = attachment("ordinary-file");
+        when(attachmentMapper.selectByPrimaryKey("ordinary-file")).thenReturn(attachment);
+        when(permissions.isDeliveryRevisionResource(RESOURCE_ID)).thenReturn(false);
+
+        service.deleteForResourceCleanup("ordinary-file");
+
+        ArgumentCaptor<FileRequest> request = ArgumentCaptor.forClass(FileRequest.class);
+        verify(files).deleteFolder(request.capture(), eq(false));
+        assertEquals(DefaultRepositoryDir.getTransferFileDir(ORGANIZATION_ID, RESOURCE_ID, "ordinary-file"),
+                request.getValue().getFolder());
+    }
+
+    @Test
+    void processTempRejectsDeliveryRevisionResourceBeforeAnyQuery() {
+        when(permissions.isDeliveryRevisionResource(RESOURCE_ID)).thenReturn(true);
+
+        GenericException exception = assertThrows(GenericException.class,
+                () -> service.processTemp(request(List.of("tmp-1"))));
+
+        assertEquals(CrmHttpResultCode.FORBIDDEN, exception.getErrorCode());
+        assertEquals(DELIVERY_IMMUTABLE_MESSAGE, exception.getMessage());
+        verifyNoInteractions(attachmentMapper, files, repository, redis);
+    }
+
+    @Test
+    void batchCopyRejectsAttachmentsOfDeliveryRevision() {
+        Attachment revisionFile = attachment("revision-file");
+        revisionFile.setResourceId("rev-1");
+        when(attachmentMapper.selectListByLambda(any())).thenReturn(List.of(revisionFile));
+        when(permissions.isDeliveryRevisionResource("rev-1")).thenReturn(true);
+
+        GenericException exception = assertThrows(GenericException.class,
+                () -> service.batchCopyOfIdMap(Map.of("revision-file", "copy-1"), "target", USER_ID));
+
+        assertEquals(CrmHttpResultCode.FORBIDDEN, exception.getErrorCode());
+        assertEquals(DELIVERY_IMMUTABLE_MESSAGE, exception.getMessage());
+        verify(attachmentMapper, never()).batchInsert(any());
+        verifyNoInteractions(files, repository);
+    }
+
+    @Test
+    void getTemporaryOwnerReadsOwnerAndRejectsInvalidId() {
+        when(temporaryOwners.get("attachment:temp:owner:tmp-1")).thenReturn(ORGANIZATION_ID + ":" + USER_ID);
+
+        assertEquals(ORGANIZATION_ID + ":" + USER_ID, service.getTemporaryOwner("tmp-1"));
+        GenericException exception = assertThrows(GenericException.class, () -> service.getTemporaryOwner("bad id!"));
+        assertEquals(CrmHttpResultCode.FORBIDDEN, exception.getErrorCode());
+        verify(temporaryOwners, never()).get("attachment:temp:owner:bad id!");
     }
 
     private UploadTransferRequest request(List<String> attachmentIds) {

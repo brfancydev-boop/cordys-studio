@@ -16,6 +16,7 @@ import cn.cordys.crm.clue.domain.Clue;
 import cn.cordys.crm.clue.service.PoolClueService;
 import cn.cordys.crm.customer.domain.Customer;
 import cn.cordys.crm.customer.service.PoolCustomerService;
+import cn.cordys.crm.delivery.service.DeliveryAttachmentPermissionService;
 import cn.cordys.crm.follow.domain.FollowUpPlan;
 import cn.cordys.crm.follow.domain.FollowUpRecord;
 import cn.cordys.crm.follow.service.FollowUpPlanService;
@@ -72,6 +73,8 @@ public class AttachmentPermissionService {
     private FollowUpPlanService followUpPlanService;
     @Resource
     private CustomFormDataService customFormDataService;
+    @Resource
+    private DeliveryAttachmentPermissionService deliveryAttachmentPermissionService;
 
     public void checkPermission(Attachment attachment) {
         checkPermission(attachment, false);
@@ -93,6 +96,14 @@ public class AttachmentPermissionService {
         }
 
         String resourceId = attachment.getResourceId();
+        // 交付版本附件走独立权限分支：读校验成员+客户可读，写路径恒拒绝（FR-29/FR-30）
+        if (isDeliveryRevisionResource(resourceId)) {
+            if (!readOnly) {
+                deliveryAttachmentPermissionService.rejectRevisionWrite();
+            }
+            deliveryAttachmentPermissionService.checkRevisionReadPermission(resourceId, orgId, userId);
+            return;
+        }
         ApprovalComment comment = approvalCommentMapper.selectByPrimaryKey(resourceId);
         if (comment != null) {
             if (!orgId.equals(comment.getOrganizationId()) || StringUtils.isBlank(comment.getResourceId())) {
@@ -109,6 +120,17 @@ public class AttachmentPermissionService {
             return;
         }
         checkBusinessPermission(resourceId, userId, orgId);
+    }
+
+    /**
+     * 判断附件资源是否为交付版本资源，供附件服务写保护路径复用。
+     *
+     * @param resourceId 附件资源ID
+     * @return 是否交付版本资源
+     */
+    public boolean isDeliveryRevisionResource(String resourceId) {
+        return deliveryAttachmentPermissionService != null
+                && deliveryAttachmentPermissionService.isRevisionResource(resourceId);
     }
 
     private boolean passesApprovalIsolationCheck(String resourceId, String userId, String orgId) {

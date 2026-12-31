@@ -40,9 +40,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -76,6 +78,7 @@ class DeliveryRevisionServiceTest {
     private final DeliveryAccessService accessService = mock(DeliveryAccessService.class);
     private final DeliveryEventService eventService = mock(DeliveryEventService.class);
     private final DeliveryRevisionFileBinder binder = mock(DeliveryRevisionFileBinder.class);
+    private final DeliveryRevisionFileValidator fileValidator = mock(DeliveryRevisionFileValidator.class);
     private final RecordingTransactionManager transactionManager = new RecordingTransactionManager();
     private MockedStatic<Translator> translator;
     private MockedStatic<IDGenerator> idGenerator;
@@ -96,6 +99,8 @@ class DeliveryRevisionServiceTest {
         ReflectionTestUtils.setField(service, "eventService", eventService);
         ReflectionTestUtils.setField(service, "transactionManager", transactionManager);
         ReflectionTestUtils.setField(service, "fileBinder", binder);
+        ReflectionTestUtils.setField(service, "fileValidator", fileValidator);
+        IdGeneratorTestInitializer.ensureInitialized();
         translator = mockStatic(Translator.class);
         translator.when(() -> Translator.get(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
         idGenerator = mockStatic(IDGenerator.class);
@@ -153,6 +158,10 @@ class DeliveryRevisionServiceTest {
         assertEquals(USER, bind.operatorId());
         assertEquals(List.of("tmp-1", "tmp-2"), bind.tempFileIds());
         assertEquals(revision.getSubmittedAt(), bind.submitTime());
+        assertEquals(2, bind.files().size());
+        assertEquals(validated("tmp-1"), bind.files().get(0));
+        assertEquals(validated("tmp-2"), bind.files().get(1));
+        verify(fileValidator).requireUnused(List.of("tmp-1", "tmp-2"));
 
         DeliveryReceipt receipt = receiptCaptor.getValue();
         assertEquals("receipt-1", receipt.getId());
@@ -590,6 +599,85 @@ class DeliveryRevisionServiceTest {
         assertEquals(summary, captor.getValue().getSummary());
     }
 
+    @Test
+    void tempFileValidationFailureIsRaisedAfterPermissionAndReceiptButBeforeMilestoneLock() {
+        stubHappyPath("日期一致");
+        GenericException expired = new GenericException(CrmHttpResultCode.VALIDATE_FAILED, "delivery.file.expired");
+        when(fileValidator.validate(eq(ORG), eq(USER), anyList())).thenThrow(expired);
+
+        assertError(() -> service.submitRevision(request(), USER, ORG),
+                CrmHttpResultCode.VALIDATE_FAILED, "delivery.file.expired");
+
+        // 先完成权限与回执检查，再抛出锁前校验的失败原因，不锁里程碑、不写版本
+        verify(extReceiptMapper).selectByRequest(ORG, USER, "SUBMIT_REVISION", REQUEST_ID);
+        verify(fileValidator, never()).requireUnused(anyList());
+        verify(extMilestoneMapper, never()).selectForUpdate(anyString(), anyString(), anyString());
+        verifyNoInteractions(revisionMapper, receiptMapper, binder, eventService);
+        assertEquals(1, transactionManager.beginCount());
+    }
+
+    @Test
+    void replayTakesPrecedenceOverTempFileValidationFailure() {
+        stubHappyPath("日期一致");
+        GenericException expired = new GenericException(CrmHttpResultCode.VALIDATE_FAILED, "delivery.file.expired");
+        when(fileValidator.validate(eq(ORG), eq(USER), anyList())).thenThrow(expired);
+        String payloadHash = DeliveryPayloadHasher.submitHash(PROJECT, MILESTONE, 0, "首次提交说明",
+                List.of("tmp-1", "tmp-2"));
+        when(extReceiptMapper.selectByRequest(ORG, USER, "SUBMIT_REVISION", REQUEST_ID))
+                .thenReturn(receipt("rev-old", payloadHash));
+        when(revisionMapper.selectByPrimaryKey("rev-old")).thenReturn(revision("rev-old", MILESTONE, 1, 9000L));
+
+        DeliveryRevisionSubmitResponse response = service.submitRevision(request(), USER, ORG);
+
+        assertEquals(Boolean.TRUE, response.getReplayed());
+        assertEquals("rev-old", response.getRevisionId());
+        assertEquals(1, response.getRevisionNo());
+        verify(fileValidator, never()).requireUnused(anyList());
+        verify(extMilestoneMapper, never()).selectForUpdate(anyString(), anyString(), anyString());
+        verifyNoInteractions(binder, eventService, receiptMapper);
+    }
+
+    @Test
+    void permissionFailureTakesPrecedenceOverTempFileValidationFailure() {
+        stubHappyPath("日期一致");
+        when(fileValidator.validate(eq(ORG), eq(USER), anyList()))
+                .thenThrow(new GenericException(CrmHttpResultCode.VALIDATE_FAILED, "delivery.file.expired"));
+        when(accessService.requireDelivererAccess(project, USER, ORG))
+                .thenThrow(new GenericException(CrmHttpResultCode.FORBIDDEN, "delivery.resource.invisible"));
+
+        assertError(() -> service.submitRevision(request(), USER, ORG),
+                CrmHttpResultCode.FORBIDDEN, "delivery.resource.invisible");
+
+        verifyNoInteractions(extReceiptMapper, revisionMapper, receiptMapper, binder, eventService);
+    }
+
+    @Test
+    void alreadyUsedTempFileIsRejectedBeforeMilestoneLock() {
+        stubHappyPath("日期一致");
+        doThrow(new GenericException(CrmHttpResultCode.VALIDATE_FAILED, "delivery.file.already_used"))
+                .when(fileValidator).requireUnused(anyList());
+
+        assertError(() -> service.submitRevision(request(), USER, ORG),
+                CrmHttpResultCode.VALIDATE_FAILED, "delivery.file.already_used");
+
+        verify(extMilestoneMapper, never()).selectForUpdate(anyString(), anyString(), anyString());
+        verifyNoInteractions(revisionMapper, receiptMapper, binder, eventService);
+    }
+
+    @Test
+    void validatedFilesCountMismatchFailsClosedBeforeMilestoneLock() {
+        stubHappyPath("日期一致");
+        when(fileValidator.validate(eq(ORG), eq(USER), anyList())).thenReturn(List.of(validated("tmp-1")));
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.submitRevision(request(), USER, ORG));
+
+        assertEquals("validated revision files are required for submission", exception.getMessage());
+        verify(fileValidator, never()).requireUnused(anyList());
+        verify(extMilestoneMapper, never()).selectForUpdate(anyString(), anyString(), anyString());
+        verifyNoInteractions(revisionMapper, receiptMapper, binder, eventService);
+    }
+
     private void stubHappyPath(String criteria) {
         project = new DeliveryProject();
         project.setId(PROJECT);
@@ -630,6 +718,18 @@ class DeliveryRevisionServiceTest {
         when(binder.bind(any())).thenReturn(List.of(
                 fileRow("att-1", "招新海报.pdf", 1024L, "a".repeat(64)),
                 fileRow("att-2", "预览图.png", 2048L, "b".repeat(64))));
+        when(fileValidator.validate(eq(ORG), eq(USER), anyList())).thenAnswer(invocation -> {
+            List<String> ids = invocation.getArgument(2);
+            return ids.stream()
+                    .map(id -> new DeliveryRevisionFileValidator.ValidatedFile(id, id + ".pdf", 1024L,
+                            "c".repeat(64)))
+                    .toList();
+        });
+    }
+
+    private DeliveryRevisionFileValidator.ValidatedFile validated(String tempId) {
+        return new DeliveryRevisionFileValidator.ValidatedFile(tempId, tempId + ".pdf", 1024L,
+                "c".repeat(64));
     }
 
     private DeliveryRevisionSubmitRequest request() {

@@ -81,6 +81,15 @@ class DeliveryPayloadHasherTest {
     }
 
     @Test
+    void sha256HexOfBytesMatchesStringOverload() {
+        byte[] bytes = "%PDF-1.4 content".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String expected = DeliveryPayloadHasher.sha256Hex(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+
+        assertEquals(expected, DeliveryPayloadHasher.sha256Hex(bytes));
+        assertEquals(64, DeliveryPayloadHasher.sha256Hex(new byte[0]).length());
+    }
+
+    @Test
     void blankOrNullTextsNormalizeToEmpty() {
         assertEquals("", DeliveryPayloadHasher.normalizeText(null));
         assertEquals("", DeliveryPayloadHasher.normalizeText("   "));

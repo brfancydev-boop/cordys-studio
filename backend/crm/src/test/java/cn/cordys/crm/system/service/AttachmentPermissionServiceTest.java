@@ -17,6 +17,7 @@ import cn.cordys.crm.clue.domain.Clue;
 import cn.cordys.crm.clue.service.PoolClueService;
 import cn.cordys.crm.customer.domain.Customer;
 import cn.cordys.crm.customer.service.PoolCustomerService;
+import cn.cordys.crm.delivery.service.DeliveryAttachmentPermissionService;
 import cn.cordys.crm.follow.domain.FollowUpPlan;
 import cn.cordys.crm.follow.domain.FollowUpRecord;
 import cn.cordys.crm.follow.service.FollowUpPlanService;
@@ -41,7 +42,9 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -73,6 +76,8 @@ class AttachmentPermissionServiceTest {
     private final FollowUpRecordService followRecords = mock(FollowUpRecordService.class);
     private final FollowUpPlanService followPlans = mock(FollowUpPlanService.class);
     private final CustomFormDataService customForms = mock(CustomFormDataService.class);
+    private final DeliveryAttachmentPermissionService deliveryPermissions =
+            mock(DeliveryAttachmentPermissionService.class);
     private MockedStatic<SessionUtils> session;
     private MockedStatic<OrganizationContext> organization;
     private Attachment attachment;
@@ -96,6 +101,7 @@ class AttachmentPermissionServiceTest {
         ReflectionTestUtils.setField(service, "followUpRecordService", followRecords);
         ReflectionTestUtils.setField(service, "followUpPlanService", followPlans);
         ReflectionTestUtils.setField(service, "customFormDataService", customForms);
+        ReflectionTestUtils.setField(service, "deliveryAttachmentPermissionService", deliveryPermissions);
         session = mockStatic(SessionUtils.class, withSettings().mockMaker(MockMakers.INLINE));
         organization = mockStatic(OrganizationContext.class, withSettings().mockMaker(MockMakers.INLINE));
         session.when(SessionUtils::getUserId).thenReturn("user");
@@ -366,6 +372,45 @@ class AttachmentPermissionServiceTest {
         doThrow(new GenericException(CrmHttpResultCode.FORBIDDEN)).when(permissions)
                 .checkPermission(PermissionConstants.CUSTOM_FORM_READ);
         assertForbidden();
+    }
+
+    @Test
+    void deliveryRevisionAttachmentReadUsesIndependentMemberAndCustomerBranch() {
+        when(deliveryPermissions.isRevisionResource("resource")).thenReturn(true);
+
+        assertDoesNotThrow(() -> service.checkReadPermission(attachment));
+
+        verify(deliveryPermissions).checkRevisionReadPermission("resource", "org", "user");
+        verify(deliveryPermissions, never()).rejectRevisionWrite();
+        verifyNoInteractions(comments, tasks, mentions, provider, permissions, relatedPermissions,
+                customers, clues, records, plans, prices, customData, customerPools, cluePools,
+                followRecords, followPlans, customForms);
+    }
+
+    @Test
+    void deliveryRevisionAttachmentWriteIsRejectedBeforeReadCheck() {
+        when(deliveryPermissions.isRevisionResource("resource")).thenReturn(true);
+        doThrow(new GenericException(CrmHttpResultCode.FORBIDDEN, "delivery.file.immutable"))
+                .when(deliveryPermissions).rejectRevisionWrite();
+
+        GenericException exception = assertThrows(GenericException.class,
+                () -> service.checkPermission(attachment));
+
+        assertEquals(CrmHttpResultCode.FORBIDDEN, exception.getErrorCode());
+        assertEquals("delivery.file.immutable", exception.getMessage());
+        verify(deliveryPermissions, never()).checkRevisionReadPermission(anyString(), anyString(), anyString());
+        verifyNoInteractions(comments, tasks, mentions, provider, permissions, relatedPermissions,
+                customers, clues, records, plans, prices, customData, customerPools, cluePools,
+                followRecords, followPlans, customForms);
+    }
+
+    @Test
+    void deliveryRevisionResourceDetectionDelegatesAndToleratesMissingDependency() {
+        when(deliveryPermissions.isRevisionResource("resource")).thenReturn(true, false);
+
+        assertTrue(service.isDeliveryRevisionResource("resource"));
+        assertFalse(service.isDeliveryRevisionResource("resource"));
+        assertFalse(new AttachmentPermissionService().isDeliveryRevisionResource("resource"));
     }
 
     private void locate(String formType) {

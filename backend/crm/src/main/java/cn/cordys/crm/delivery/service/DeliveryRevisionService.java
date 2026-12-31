@@ -45,8 +45,8 @@ import java.util.regex.Pattern;
  * 插入版本 → 绑定版本附件 → 写 REVISION_SUBMITTED 事件 → 写回执。任一步失败整体回滚，不留下部分版本、
  * 事件或回执；同键并发撞回执唯一键时回滚后在新事务重查回执再决定回放或拒绝。
  * <p>
- * W04.2 仅提供服务层命令与测试夹具：生产上下文未注册 {@link DeliveryRevisionFileBinder}，提交会在进入事务前
- * 直接失败，不开放无附件提交入口；W04.3 接入临时上传与正式绑定后再提供生产实现与 HTTP 入口。
+ * W04.3 起生产上下文由 {@link DeliveryRevisionFileBinderImpl} 接入临时文件转正与正式绑定；HTTP 提交入口
+ * 仍在 W04.4 开放。临时文件校验在事务前完成（失败不写库），同请求重放优先于临时文件失效与已使用校验。
  */
 @Service
 public class DeliveryRevisionService {
@@ -71,6 +71,8 @@ public class DeliveryRevisionService {
     @Resource
     private DeliveryEventService eventService;
     @Resource
+    private DeliveryRevisionFileValidator fileValidator;
+    @Resource
     private PlatformTransactionManager transactionManager;
     @Autowired(required = false)
     private DeliveryRevisionFileBinder fileBinder;
@@ -93,9 +95,22 @@ public class DeliveryRevisionService {
         if (binder == null) {
             throw DeliveryErrors.invalidParam("delivery.file.unavailable");
         }
+        // 锁前校验临时文件；失败原因暂存，进入事务后先完成权限与回执判定：
+        // 同键同载荷回放即使临时文件已过期/已使用也返回原结果引用，新请求则按该失败原因拒绝。
+        List<DeliveryRevisionFileValidator.ValidatedFile> validatedFiles;
+        RuntimeException validationFailure = null;
+        try {
+            validatedFiles = fileValidator.validate(orgId, userId, command.tempFileIds());
+        } catch (RuntimeException e) {
+            validatedFiles = null;
+            validationFailure = e;
+        }
+        final List<DeliveryRevisionFileValidator.ValidatedFile> filesForBind = validatedFiles;
+        final RuntimeException pendingValidationError = validationFailure;
         try {
             DeliveryRevisionSubmitResponse response = newTransaction().execute(
-                    status -> submitInTransaction(command, userId, orgId, binder));
+                    status -> submitInTransaction(command, userId, orgId, binder, filesForBind,
+                            pendingValidationError));
             if (response == null) {
                 throw new IllegalStateException("submit transaction returned no response");
             }
@@ -109,7 +124,8 @@ public class DeliveryRevisionService {
      * 事务内提交：锁项目行 → 权限 → 回执 → 锁里程碑 → 状态与版本校验 → 条件更新 → 版本/附件/事件/回执。
      */
     private DeliveryRevisionSubmitResponse submitInTransaction(SubmitCommand command, String userId, String orgId,
-            DeliveryRevisionFileBinder binder) {
+            DeliveryRevisionFileBinder binder, List<DeliveryRevisionFileValidator.ValidatedFile> validatedFiles,
+            RuntimeException pendingValidationError) {
         String projectId = extMilestoneMapper.selectProjectId(command.milestoneId(), orgId);
         if (projectId == null) {
             throw DeliveryErrors.resourceInvisible();
@@ -125,6 +141,14 @@ public class DeliveryRevisionService {
         if (existingReceipt != null) {
             return replayOrConflict(existingReceipt, payloadHash, orgId);
         }
+        // 新请求才校验临时文件失败与已使用；回放不读取临时文件内容，也不要求临时目录仍存在
+        if (pendingValidationError != null) {
+            throw pendingValidationError;
+        }
+        if (validatedFiles == null || validatedFiles.size() != command.tempFileIds().size()) {
+            throw new IllegalStateException("validated revision files are required for submission");
+        }
+        fileValidator.requireUnused(command.tempFileIds());
 
         DeliveryMilestone milestone = extMilestoneMapper.selectForUpdate(command.milestoneId(), orgId, projectId);
         if (milestone == null) {
@@ -156,7 +180,8 @@ public class DeliveryRevisionService {
         revisionMapper.insert(revision);
 
         DeliveryRevisionFileBinder.BindCommand bindCommand = new DeliveryRevisionFileBinder.BindCommand(orgId,
-                projectId, milestone.getId(), revisionId, command.requestId(), userId, command.tempFileIds(), now);
+                projectId, milestone.getId(), revisionId, command.requestId(), userId, command.tempFileIds(),
+                now, validatedFiles);
         List<DeliveryRevisionFile> files = binder.bind(bindCommand);
         if (files == null || files.size() != command.tempFileIds().size()) {
             throw new IllegalStateException("revision file binder returned an unexpected file count");

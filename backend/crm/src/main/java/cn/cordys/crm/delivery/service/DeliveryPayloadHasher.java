@@ -109,9 +109,19 @@ public final class DeliveryPayloadHasher {
      * @return SHA-256 十六进制串
      */
     public static String sha256Hex(String value) {
+        return sha256Hex(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * 计算字节数组的 SHA-256，返回 64 位小写十六进制。
+     *
+     * @param bytes 字节内容
+     * @return SHA-256 十六进制串
+     */
+    public static String sha256Hex(byte[] bytes) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(digest.digest(bytes));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 is not available", e);
         }
